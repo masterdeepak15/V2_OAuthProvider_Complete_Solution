@@ -39,9 +39,22 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser>
     public DbSet<WafRule> WafRules => Set<WafRule>();
     public DbSet<IpRateLimit> IpRateLimits => Set<IpRateLimit>();
 
+    // ── Connect broker ────────────────────────────────────────────────────────
+    public DbSet<ConnectGroupSetting> ConnectGroupSettings => Set<ConnectGroupSetting>();
+    public DbSet<ConnectState> ConnectStates => Set<ConnectState>();
+    public DbSet<ConnectHandoff> ConnectHandoffs => Set<ConnectHandoff>();
+    public DbSet<ConnectEvent> ConnectEvents => Set<ConnectEvent>();
+    public DbSet<ConnectCustomProvider> ConnectCustomProviders => Set<ConnectCustomProvider>();
+
     protected override void OnModelCreating(ModelBuilder b)
     {
         base.OnModelCreating(b);
+
+        b.Entity<ConnectGroupSetting>().HasKey(x => x.Group);
+        b.Entity<ConnectState>(e => { e.HasKey(x => x.StateHash); e.HasIndex(x => x.ExpiresAt); });
+        b.Entity<ConnectHandoff>(e => { e.HasKey(x => x.HandoffHash); e.HasIndex(x => x.ExpiresAt); });
+        b.Entity<ConnectEvent>().HasIndex(x => x.At);
+        b.Entity<ConnectCustomProvider>().HasKey(x => x.Id);
 
         // ── ApplicationUser ───────────────────────────────────────────────────
         b.Entity<ApplicationUser>(e =>

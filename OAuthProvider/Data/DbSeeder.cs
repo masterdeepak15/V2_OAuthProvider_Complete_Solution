@@ -38,8 +38,17 @@ public static class DbSeeder
         await db.SaveChangesAsync();
 
         // ── Super Admin user ──────────────────────────────────────────────────
-        const string superEmail    = "superadmin@oauthprovider.internal";
-        const string superPassword = "SuperAdmin@123456!";
+        var cfg  = services.GetRequiredService<IConfiguration>();
+        var env  = services.GetRequiredService<IHostEnvironment>();
+        var superEmail    = cfg["SuperAdmin:Email"] ?? "superadmin@oauthprovider.internal";
+        var superPassword = cfg["SuperAdmin:Password"];
+        if (string.IsNullOrWhiteSpace(superPassword))
+        {
+            if (!env.IsDevelopment())
+                throw new InvalidOperationException(
+                    "SuperAdmin:Password must be set (env SuperAdmin__Password) outside Development.");
+            superPassword = "SuperAdmin@123456!";
+        }
 
         if (await userMgr.FindByEmailAsync(superEmail) == null)
         {
@@ -52,6 +61,7 @@ public static class DbSeeder
                 EmailConfirmed  = true,
                 IsActive        = true,
                 IsEmailVerified = true,
+                MustChangePassword = true,   // forced reset on first login
                 OrganizationId  = null,   // Super admin has no org
             };
 
@@ -63,7 +73,7 @@ public static class DbSeeder
                 Console.WriteLine("║         OAUTH PROVIDER V2 — SEEDED       ║");
                 Console.WriteLine("╠═══════════════════════════════════════════╣");
                 Console.WriteLine($"║  Super Admin: {superEmail,-27}║");
-                Console.WriteLine($"║  Password:    {superPassword,-27}║");
+                Console.WriteLine($"║  Password:    {(env.IsDevelopment() ? superPassword : "(from SuperAdmin__Password)"),-27}║");
                 Console.WriteLine("╚═══════════════════════════════════════════╝");
             }
         }

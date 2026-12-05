@@ -3,6 +3,7 @@ using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
 using OAuthProviderV2.Data;
 using OAuthProviderV2.Models;
+using OAuthProviderV2.Services.Connect;
 
 namespace OAuthProviderV2.Middleware;
 
@@ -92,6 +93,10 @@ public class WafMiddleware
         var ua       = ctx.Request.Headers["User-Agent"].ToString();
         var method   = ctx.Request.Method;
         var qs       = ctx.Request.QueryString.Value;
+        // /connect carries codes, challenges and states: scan them, but never persist or log them.
+        var isConnect = path == "/connect" || path.StartsWith("/connect/");
+        var scanQs    = qs;
+        if (isConnect) qs = null;
 
         // ── 1. Check existing IP block rules ─────────────────────────────────
         var blockRule = await db.WafRules
@@ -134,9 +139,9 @@ public class WafMiddleware
         }
 
         // ── 4. SQL injection — scan decoded param VALUES only ─────────────────
-        if (!string.IsNullOrEmpty(qs))
+        if (!string.IsNullOrEmpty(scanQs))
         {
-            var paramValues = ExtractQueryValues(qs);
+            var paramValues = ExtractQueryValues(scanQs);
             foreach (var val in paramValues)
             {
                 foreach (var pattern in _sqlPatterns)
@@ -144,7 +149,7 @@ public class WafMiddleware
                     if (pattern.IsMatch(val))
                     {
                         _logger.LogWarning("[WAF] SQLi block — pattern: {Pattern} matched value: {Value} on {Path}",
-                            pattern, val, path);
+                            pattern, isConnect ? "[redacted]" : val, path);
                         await RecordWafEvent(db, ip, path, method, qs, ua, "sql_injection", "critical", "SQL Injection Pattern", pattern.ToString());
                         ctx.Response.StatusCode = 400;
                         await ctx.Response.WriteAsync("Bad request.");
@@ -155,9 +160,9 @@ public class WafMiddleware
         }
 
         // ── 5. XSS — scan decoded param VALUES only ───────────────────────────
-        if (!string.IsNullOrEmpty(qs))
+        if (!string.IsNullOrEmpty(scanQs))
         {
-            var paramValues = ExtractQueryValues(qs);
+            var paramValues = ExtractQueryValues(scanQs);
             foreach (var val in paramValues)
             {
                 foreach (var pattern in _xssPatterns)
@@ -165,7 +170,7 @@ public class WafMiddleware
                     if (pattern.IsMatch(val))
                     {
                         _logger.LogWarning("[WAF] XSS block — pattern: {Pattern} matched value: {Value} on {Path}",
-                            pattern, val, path);
+                            pattern, isConnect ? "[redacted]" : val, path);
                         await RecordWafEvent(db, ip, path, method, qs, ua, "xss", "high", "XSS Pattern", pattern.ToString());
                         ctx.Response.StatusCode = 400;
                         await ctx.Response.WriteAsync("Bad request.");
@@ -173,6 +178,20 @@ public class WafMiddleware
                     }
                 }
             }
+        }
+
+        // ── 6a. /connect broker limits (per IP, 429 + Retry-After, no long block) ─
+        if (ConnectRateLimiter.Classify(path) is { } cl)
+        {
+            if (!ConnectRateLimiter.TryAcquire(ip, cl.bucket, cl.perMinute, out var retryAfter))
+            {
+                ctx.Response.StatusCode = 429;
+                ctx.Response.Headers["Retry-After"] = retryAfter.ToString();
+                await ctx.Response.WriteAsync("Too many requests.");
+                return;
+            }
+            await _next(ctx);
+            return;
         }
 
         // ── 6. Rate limiting ──────────────────────────────────────────────────
