@@ -59,7 +59,7 @@ The seeder creates one built-in Super Admin:
 | Email | `superadmin@oauthprovider.internal` |
 | Password | `SuperAdmin@123456!` |
 
-> ⚠️ **Change the password immediately** after first login in production.
+> ⚠️ In Docker/production the Super Admin password comes from `SUPERADMIN_PASSWORD` (no default) and you are **forced to change it at first login**. See `CONNECT.md` for the Friend connect broker and its required `CONNECT_DATA_KEY`.
 
 The Super Admin has access to:
 - `/super` — Platform overview dashboard

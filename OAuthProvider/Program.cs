@@ -1,8 +1,12 @@
 using Microsoft.AspNetCore.Components.Authorization;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using OAuthProviderV2.Components;
 using OAuthProviderV2.Data;
+using OAuthProviderV2.Endpoints;
+using OAuthProviderV2.Services.Connect;
 using OAuthProviderV2.Middleware;
 using OAuthProviderV2.Models;
 using OAuthProviderV2.Services;
@@ -11,6 +15,15 @@ using OAuthProviderV2.Services.Email;
 using OAuthProviderV2.Services.Otp;
 
 var builder = WebApplication.CreateBuilder(args);
+
+// ── Production safety: refuse to start with the sample signing key ───────────
+if (!builder.Environment.IsDevelopment())
+{
+    var key = builder.Configuration["Jwt:SigningKey"];
+    if (string.IsNullOrWhiteSpace(key) || key.Length < 32 || key.Contains("ChangeThisInProduction"))
+        throw new InvalidOperationException(
+            "Jwt:SigningKey must be set (env Jwt__SigningKey) to a random value of at least 32 characters.");
+}
 
 // ── Database ──────────────────────────────────────────────────────────────────
 builder.Services.AddDbContext<ApplicationDbContext>(options =>
@@ -55,9 +68,23 @@ builder.Services.AddScoped<AuthenticationStateProvider,
     IdentityRevalidatingAuthenticationStateProvider>();
 
 // ── Data Protection ───────────────────────────────────────────────────────────
-builder.Services.AddDataProtection();
+// Keys are persisted so auth cookies / antiforgery tokens survive container restarts.
+var dpBuilder = builder.Services.AddDataProtection().SetApplicationName("OAuthProviderV2");
+var dpPath = builder.Configuration["DataProtection:KeysPath"];
+if (!string.IsNullOrWhiteSpace(dpPath))
+    dpBuilder.PersistKeysToFileSystem(new DirectoryInfo(dpPath));
+
+// ── Reverse proxy (TLS terminated upstream) ──────────────────────────────────
+builder.Services.Configure<ForwardedHeadersOptions>(o =>
+{
+    o.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto | ForwardedHeaders.XForwardedHost;
+    // Only reachable from the private docker network, so trust the proxy there.
+    o.KnownNetworks.Clear();
+    o.KnownProxies.Clear();
+});
 
 // ── Application Services ──────────────────────────────────────────────────────
+builder.Services.AddSingleton<IDpopService, DpopService>();
 builder.Services.AddScoped<IJwtService, JwtService>();
 builder.Services.AddScoped<IOAuthService, OAuthService>();
 builder.Services.AddScoped<IOrganizationService, OrganizationService>();
@@ -65,6 +92,20 @@ builder.Services.AddScoped<IAuditService, AuditService>();
 builder.Services.AddScoped<IEmailService, EmailService>();
 builder.Services.AddScoped<IOtpService, OtpService>();
 builder.Services.AddScoped<IAccountSessionService, AccountSessionService>();
+
+// ── Connect broker (BROKER-SPEC) ─────────────────────────────────────────────
+builder.Services.AddSingleton(ConnectCrypto.FromConfig(builder.Configuration, builder.Environment.IsDevelopment()));
+builder.Services.AddScoped<ConnectService>();
+builder.Services.AddScoped<ConnectCustomProviderService>();
+builder.Services.AddHostedService<ConnectPurgeService>();
+builder.Services.AddHttpClient(ConnectService.HttpClientName)
+    .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+    {
+        AllowAutoRedirect = false,
+        ConnectTimeout = TimeSpan.FromSeconds(10),
+        ConnectCallback = SsrfGuard.ConnectAsync,   // never reach private/loopback/metadata addresses
+    })
+    .ConfigureHttpClient(c => c.Timeout = TimeSpan.FromSeconds(20));
 
 // ── Memory cache (PKCE state, OTP temp storage) ───────────────────────────────
 builder.Services.AddMemoryCache();
@@ -101,13 +142,21 @@ builder.Services.AddHsts(options =>
 // ─────────────────────────────────────────────────────────────────────────────
 var app = builder.Build();
 
+app.UseForwardedHeaders();
+// Behind a TLS-terminating tunnel (Cloudflare) the hop to us is plain HTTP; treat the request as HTTPS
+// so secure cookies, the /connect HTTPS check and generated URLs are correct.
+if (app.Configuration.GetValue<bool>("Connect:AssumeHttps"))
+    app.Use((ctx, next) => { ctx.Request.Scheme = "https"; return next(); });
+app.MapGet("/healthz", () => Results.Ok("ok")).AllowAnonymous();
+
 if (!app.Environment.IsDevelopment())
 {
     app.UseExceptionHandler("/Error");
     app.UseHsts();
 }
 
-app.UseHttpsRedirection();
+if (!app.Configuration.GetValue<bool>("DisableHttpsRedirection"))
+    app.UseHttpsRedirection();
 app.UseStaticFiles();
 
 // ── WAF Middleware (must be early in the pipeline) ────────────────────────────
@@ -118,6 +167,7 @@ app.UseCors();
 app.UseAuthentication();
 app.UseAuthorization();
 app.UseAntiforgery();
+app.UseMiddleware<MustChangePasswordMiddleware>();
 
 // Static SSR pages
 app.MapRazorPages();
@@ -125,11 +175,18 @@ app.MapRazorPages();
 // OAuth REST endpoints
 app.MapControllers();
 
+// Friend connect broker
+app.MapConnect();
+
 // Interactive Blazor
 app.MapRazorComponents<App>()
     .AddInteractiveServerRenderMode();
 
 // ── Seed ──────────────────────────────────────────────────────────────────────
 await DbSeeder.SeedAsync(app.Services);
+using (var scope = app.Services.CreateScope())
+    await ConnectCustomProviderService.ReloadAsync(scope.ServiceProvider.GetRequiredService<ApplicationDbContext>());
 
 app.Run();
+
+public partial class Program { }

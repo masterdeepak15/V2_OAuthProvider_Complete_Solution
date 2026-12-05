@@ -123,6 +123,7 @@ public class LoginModel : PageModel
             });
             _sessions.SetActiveSession(HttpContext, user.Id);
 
+            if (user.MustChangePassword) return Redirect("/Account/ChangePassword");
             return Redirect(Url.IsLocalUrl(returnUrl) ? returnUrl! : "/");
         }
 

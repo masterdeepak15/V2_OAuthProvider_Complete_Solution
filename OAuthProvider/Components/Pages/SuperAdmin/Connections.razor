@@ -1,0 +1,275 @@
+@page "/super/connections"
+@inject ApplicationDbContext Db
+@inject IConfiguration Config
+@inject Services.Connect.ConnectCrypto Crypto
+@inject Services.Connect.ConnectCustomProviderService Custom
+@inject IJSRuntime JS
+@using OAuthProviderV2.Services.Connect
+@attribute [Microsoft.AspNetCore.Authorization.Authorize(Roles = "SuperAdmin")]
+
+<PageTitle>Connections — Super Admin</PageTitle>
+
+<div class="mb-4">
+    <h4 class="fw-bold">Connections (Friend broker)</h4>
+    <p class="text-muted mb-0">
+        One registered app per service. Secrets are write-only: they are encrypted at rest and never shown again.
+        Broker base URL: <code>@PublicBase</code>
+    </p>
+</div>
+
+@if (!string.IsNullOrEmpty(_message))
+{ <div class="alert alert-@(_isError ? "danger" : "success") small">@_message</div> }
+
+<h6 class="fw-bold text-muted mt-4 mb-2">CREDENTIALS BY GROUP</h6>
+@foreach (var g in _groups)
+{
+    var row = _rows[g];
+    var device = g == "github";
+    <div class="card border-0 shadow-sm mb-3">
+        <div class="card-body">
+            <div class="d-flex justify-content-between align-items-start mb-2">
+                <div>
+                    <h6 class="fw-bold mb-1">@ConnectCatalog.GroupName(g)</h6>
+                    <div class="small text-muted">
+                        Serves: @string.Join(", ", ConnectCatalog.All.Where(p => p.Group == g).Select(p => p.Id))
+                    </div>
+                </div>
+                <div class="form-check form-switch">
+                    <input class="form-check-input" type="checkbox" id="en-@g" @bind="row.Enabled"/>
+                    <label class="form-check-label small" for="en-@g">Enabled</label>
+                </div>
+            </div>
+
+            @if (!device)
+            {
+                <div class="mb-3">
+                    <label class="form-label small fw-medium">Redirect URI to register at @ConnectCatalog.GroupName(g)</label>
+                    <div class="input-group input-group-sm">
+                        <input class="form-control" readonly value="@PublicBase/connect/callback/@g"/>
+                        <button class="btn btn-outline-secondary" type="button"
+                                @onclick='() => CopyAsync(PublicBase + "/connect/callback/" + g)'>Copy</button>
+                    </div>
+                </div>
+            }
+
+            <div class="row g-3">
+                <div class="col-md-6">
+                    <label class="form-label small fw-medium">Client ID</label>
+                    <input class="form-control" @bind="row.ClientId" autocomplete="off"/>
+                </div>
+                @if (!device)
+                {
+                    <div class="col-md-6">
+                        <label class="form-label small fw-medium">
+                            Client secret
+                            @if (row.HasSecret) { <span class="badge bg-success ms-1">saved</span> }
+                            else { <span class="badge bg-secondary ms-1">not set</span> }
+                        </label>
+                        <input type="password" class="form-control" @bind="row.NewSecret" autocomplete="new-password"
+                               placeholder="@(row.HasSecret ? "Leave blank to keep the saved secret" : "Paste client secret")"/>
+                    </div>
+                }
+            </div>
+            <button class="btn btn-primary btn-sm mt-3" @onclick="() => SaveAsync(g)">Save</button>
+        </div>
+    </div>
+}
+
+<div class="d-flex justify-content-between align-items-center mt-4 mb-2">
+    <h6 class="fw-bold text-muted mb-0">CUSTOM PROVIDERS (added from this console)</h6>
+    <button class="btn btn-outline-primary btn-sm" @onclick="NewProvider">+ Add provider</button>
+</div>
+
+@if (_edit != null)
+{
+    <div class="card border-0 shadow-sm mb-3 border-start border-primary border-3">
+        <div class="card-body">
+            <h6 class="fw-bold">@(_editingExisting ? $"Edit {_edit.Id}" : "New provider")</h6>
+            <div class="row g-3">
+                <div class="col-md-3">
+                    <label class="form-label small fw-medium">Id (Friend service id)</label>
+                    <input class="form-control form-control-sm" @bind="_edit.Id" disabled="@_editingExisting" placeholder="dropbox"/>
+                </div>
+                <div class="col-md-5">
+                    <label class="form-label small fw-medium">Name</label>
+                    <input class="form-control form-control-sm" @bind="_edit.Name" placeholder="Dropbox"/>
+                </div>
+                <div class="col-md-4">
+                    <label class="form-label small fw-medium">Credential group</label>
+                    <input class="form-control form-control-sm" @bind="_edit.Group" placeholder="dropbox"/>
+                    <div class="form-text">Providers in the same group share one client ID/secret.</div>
+                </div>
+                <div class="col-12">
+                    <label class="form-label small fw-medium">Authorize URL</label>
+                    <input class="form-control form-control-sm" @bind="_edit.AuthorizeUrl" placeholder="https://www.dropbox.com/oauth2/authorize"/>
+                </div>
+                <div class="col-md-6">
+                    <label class="form-label small fw-medium">Token URL</label>
+                    <input class="form-control form-control-sm" @bind="_edit.TokenUrl" placeholder="https://api.dropboxapi.com/oauth2/token"/>
+                </div>
+                <div class="col-md-6">
+                    <label class="form-label small fw-medium">Revoke URL (optional)</label>
+                    <input class="form-control form-control-sm" @bind="_edit.RevokeUrl" placeholder="https://api.dropboxapi.com/2/auth/token/revoke"/>
+                </div>
+                <div class="col-12">
+                    <label class="form-label small fw-medium">Scopes (space separated)</label>
+                    <textarea class="form-control form-control-sm font-monospace" rows="2" @bind="_edit.Scopes"></textarea>
+                </div>
+                <div class="col-md-3">
+                    <label class="form-label small fw-medium">Scope parameter</label>
+                    <input class="form-control form-control-sm" @bind="_edit.ScopeParam" placeholder="scope"/>
+                </div>
+                <div class="col-md-3">
+                    <label class="form-label small fw-medium">Scope separator</label>
+                    <select class="form-select form-select-sm" @bind="_edit.ScopeSeparator">
+                        <option value=" ">space</option>
+                        <option value=",">comma</option>
+                    </select>
+                </div>
+                <div class="col-md-6">
+                    <label class="form-label small fw-medium">Extra authorize parameters</label>
+                    <input class="form-control form-control-sm" @bind="_edit.ExtraAuthorizeParams" placeholder="token_access_type=offline&amp;prompt=consent"/>
+                </div>
+                <div class="col-12">
+                    <div class="form-check">
+                        <input class="form-check-input" type="checkbox" id="basic" @bind="_edit.TokenBasicAuth"/>
+                        <label class="form-check-label small" for="basic">Token endpoint wants HTTP Basic client authentication (like Zoom)</label>
+                    </div>
+                </div>
+            </div>
+            <div class="small text-muted mt-3">
+                The broker always sends response_type=code, client_id, redirect_uri, state and PKCE (S256). Hosts must be public https names;
+                the token and revoke hosts are the only places the secret is ever sent. After saving, enter the group's client ID and secret above.
+            </div>
+            <div class="d-flex gap-2 mt-3">
+                <button class="btn btn-primary btn-sm" @onclick="SaveProviderAsync">Save provider</button>
+                <button class="btn btn-outline-secondary btn-sm" @onclick="() => _edit = null">Cancel</button>
+            </div>
+        </div>
+    </div>
+}
+
+<div class="card border-0 shadow-sm mb-4">
+    <div class="card-body p-0">
+        <table class="table table-sm mb-0">
+            <thead><tr><th class="ps-3">Id</th><th>Name</th><th>Group</th><th>Token host</th><th class="text-end pe-3"></th></tr></thead>
+            <tbody>
+            @foreach (var p in _custom)
+            {
+                <tr>
+                    <td class="ps-3"><code>@p.Id</code></td><td>@p.Name</td><td>@p.Group</td>
+                    <td class="small text-muted">@(new Uri(p.TokenUrl).Host)</td>
+                    <td class="text-end pe-3">
+                        <button class="btn btn-outline-secondary btn-sm" @onclick="() => EditProvider(p)">Edit</button>
+                        <button class="btn btn-outline-danger btn-sm" @onclick="() => DeleteProviderAsync(p.Id)">Delete</button>
+                    </td>
+                </tr>
+            }
+            @if (_custom.Count == 0) { <tr><td colspan="5" class="text-muted ps-3">None yet. Built-in providers cannot be edited here.</td></tr> }
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<div class="card border-0 shadow-sm">
+    <div class="card-body">
+        <h6 class="fw-bold">Last 7 days (counts only)</h6>
+        <table class="table table-sm mb-0">
+            <thead><tr><th>Provider</th><th>Outcome</th><th class="text-end">Count</th></tr></thead>
+            <tbody>
+            @foreach (var s in _stats)
+            {
+                <tr><td>@s.Provider</td><td>@s.Outcome</td><td class="text-end">@s.Count</td></tr>
+            }
+            @if (_stats.Count == 0) { <tr><td colspan="3" class="text-muted">No activity yet.</td></tr> }
+            </tbody>
+        </table>
+    </div>
+</div>
+
+@code {
+    private sealed class Row { public string? ClientId; public string? NewSecret; public bool Enabled = true; public bool HasSecret; }
+    private sealed record Stat(string Provider, string Outcome, int Count);
+
+    private List<string> _groups = new();
+    private Dictionary<string, Row> _rows = new();
+    private List<ConnectCustomProvider> _custom = new();
+    private List<Stat> _stats = new();
+    private ConnectCustomProvider? _edit;
+    private bool _editingExisting;
+    private string? _message; private bool _isError;
+
+    private string PublicBase => (Config["Connect:PublicBaseUrl"] ?? Config["Jwt:Issuer"] ?? "https://localhost").TrimEnd('/');
+
+    protected override async Task OnInitializedAsync() => await LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        _custom = await Custom.ListAsync();
+        _groups = ConnectCatalog.Groups.ToList();
+        var old = _rows;
+        _rows = _groups.ToDictionary(g => g, g => old.TryGetValue(g, out var r) ? r : new Row());
+
+        foreach (var s in await Db.ConnectGroupSettings.AsNoTracking().ToListAsync())
+            if (_rows.TryGetValue(s.Group, out var r))
+            { r.ClientId = s.ClientId; r.Enabled = s.Enabled; r.HasSecret = !string.IsNullOrEmpty(s.EncryptedSecret); r.NewSecret = null; }
+
+        var since = DateTime.UtcNow.AddDays(-7);
+        _stats = (await Db.ConnectEvents.AsNoTracking().Where(e => e.At >= since)
+                .GroupBy(e => new { e.Provider, e.Outcome })
+                .Select(g => new { g.Key.Provider, g.Key.Outcome, Count = g.Count() }).ToListAsync())
+            .OrderBy(x => x.Provider).ThenBy(x => x.Outcome)
+            .Select(x => new Stat(x.Provider, x.Outcome, x.Count)).ToList();
+    }
+
+    private async Task SaveAsync(string group)
+    {
+        var row = _rows[group];
+        var rec = await Db.ConnectGroupSettings.FindAsync(group);
+        if (rec == null) { rec = new ConnectGroupSetting { Group = group }; Db.ConnectGroupSettings.Add(rec); }
+        rec.ClientId = row.ClientId?.Trim();
+        rec.Enabled = row.Enabled;
+        if (!string.IsNullOrWhiteSpace(row.NewSecret))
+            rec.EncryptedSecret = Crypto.Encrypt(row.NewSecret.Trim(), $"group-secret:{group}");
+        rec.UpdatedAt = DateTime.UtcNow;
+        await Db.SaveChangesAsync();
+        _message = $"{ConnectCatalog.GroupName(group)} saved."; _isError = false;
+        await LoadAsync();
+    }
+
+    private void NewProvider()
+    {
+        _edit = new ConnectCustomProvider { ScopeParam = "scope", ScopeSeparator = " " };
+        _editingExisting = false;
+    }
+
+    private void EditProvider(ConnectCustomProvider p)
+    {
+        _edit = new ConnectCustomProvider
+        {
+            Id = p.Id, Name = p.Name, Group = p.Group, AuthorizeUrl = p.AuthorizeUrl, TokenUrl = p.TokenUrl, RevokeUrl = p.RevokeUrl,
+            Scopes = p.Scopes, ScopeParam = p.ScopeParam, ScopeSeparator = p.ScopeSeparator,
+            ExtraAuthorizeParams = p.ExtraAuthorizeParams, TokenBasicAuth = p.TokenBasicAuth,
+        };
+        _editingExisting = true;
+    }
+
+    private async Task SaveProviderAsync()
+    {
+        if (_edit == null) return;
+        var err = await Custom.SaveAsync(_edit);
+        if (err != null) { _message = err; _isError = true; return; }
+        _message = $"Provider '{_edit.Id}' saved. Now enter the client ID and secret for group '{_edit.Group}'."; _isError = false;
+        _edit = null;
+        await LoadAsync();
+    }
+
+    private async Task DeleteProviderAsync(string id)
+    {
+        await Custom.DeleteAsync(id);
+        _message = $"Provider '{id}' deleted."; _isError = false;
+        await LoadAsync();
+    }
+
+    private async Task CopyAsync(string text) => await JS.InvokeVoidAsync("navigator.clipboard.writeText", text);
+}

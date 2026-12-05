@@ -1,0 +1,29 @@
+services:
+  oauth-provider:
+    # Deploy: set OAUTH_IMAGE=<dockerhub-user>/oauth-provider:latest in .env, then `docker compose pull && docker compose up -d`.
+    # Without OAUTH_IMAGE, `docker compose up -d --build` builds from source.
+    image: ${OAUTH_IMAGE:-oauth-provider:local}
+    build: ./OAuthProvider
+    restart: unless-stopped
+    environment:
+      # TLS is terminated by the Cloudflare tunnel; the app only sees plain HTTP from it.
+      Connect__AssumeHttps: "true"
+      Jwt__Issuer: https://${OAUTH_DOMAIN:?set OAUTH_DOMAIN in .env}
+      Connect__DataKey: ${CONNECT_DATA_KEY:?set CONNECT_DATA_KEY in .env (openssl rand -base64 32)}
+      Jwt__SigningKey: ${JWT_SIGNING_KEY:?set JWT_SIGNING_KEY in .env}
+      SuperAdmin__Email: ${SUPERADMIN_EMAIL:-superadmin@oauthprovider.internal}
+      SuperAdmin__Password: ${SUPERADMIN_PASSWORD:?set SUPERADMIN_PASSWORD in .env}
+      Email__SmtpHost: ${SMTP_HOST:-}
+      Email__SmtpPort: ${SMTP_PORT:-587}
+      Email__SmtpUseSsl: ${SMTP_USE_SSL:-true}
+      Email__SmtpUsername: ${SMTP_USERNAME:-}
+      Email__SmtpPassword: ${SMTP_PASSWORD:-}
+      Email__FromEmail: ${SMTP_FROM_EMAIL:-noreply@oauthprovider.dev}
+    volumes:
+      - oauth-data:/data        # SQLite DB + data-protection keys
+    ports:
+      # Point the Cloudflare tunnel at http://localhost:${APP_PORT}. Loopback only: never expose directly.
+      - "${APP_BIND:-127.0.0.1}:${APP_PORT:-8085}:8080"
+
+volumes:
+  oauth-data:

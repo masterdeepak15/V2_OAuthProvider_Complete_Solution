@@ -17,6 +17,7 @@ public class ApplicationUser : IdentityUser
     public DateTime? EmailVerificationTokenExpiry { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public DateTime? LastLoginAt { get; set; }
+    public bool MustChangePassword { get; set; }
 
     // Multi-tenancy — null = SuperAdmin (platform level)
     public int? OrganizationId { get; set; }
@@ -158,6 +159,7 @@ public class OAuthClient
     public int AccessTokenLifetimeSeconds { get; set; } = 3600;
     public int RefreshTokenLifetimeDays { get; set; } = 30;
     public string ClientType { get; set; } = "confidential";  // confidential | public
+    public bool RequireDpop { get; set; }                    // tokens must be DPoP-bound (RFC 9449)
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
 
@@ -254,6 +256,7 @@ public class AccessToken
     public string Token { get; set; } = string.Empty;
     public string Scopes { get; set; } = string.Empty;
     public bool IsRevoked { get; set; } = false;
+    public string? DpopJkt { get; set; }                    // cnf.jkt when sender-constrained
     public DateTime ExpiresAt { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 
@@ -271,6 +274,7 @@ public class RefreshToken
     public string Scopes { get; set; } = string.Empty;
     public bool IsRevoked { get; set; } = false;
     public int? AccessTokenId { get; set; }
+    public string? DpopJkt { get; set; }                    // refresh token bound to this proof key
     public DateTime ExpiresAt { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 

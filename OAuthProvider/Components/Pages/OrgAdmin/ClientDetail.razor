@@ -152,6 +152,20 @@
             </div>
         </div>
 
+        <!-- Sender-constrained tokens -->
+        <div class="card border-0 shadow-sm mb-4">
+            <div class="card-header bg-white py-3"><h6 class="mb-0 fw-semibold">Token Security</h6></div>
+            <div class="card-body">
+                <div class="form-check">
+                    <input class="form-check-input" type="checkbox" id="reqDpop" @bind="_requireDpop"/>
+                    <label class="form-check-label small" for="reqDpop">
+                        Require DPoP (RFC 9449): tokens are bound to the client's key and cannot be replayed if stolen
+                    </label>
+                </div>
+                <div class="text-muted small mt-2">PKCE (S256) is always required for authorization-code flows.</div>
+            </div>
+        </div>
+
         <!-- Save -->
         <div class="d-flex gap-2">
             <button class="btn btn-primary" @onclick="SaveAsync" disabled="@_saving">
@@ -204,6 +218,7 @@
     private string? _message, _newSecret;
     private string _redirectUris = "", _corsOrigins = "", _postLogoutUris = "";
     private int _accessTokenLife, _refreshTokenLife;
+    private bool _requireDpop;
     private HashSet<string> _selectedScopes = new(), _selectedGrants = new();
     private List<string> _allScopes = new() { "openid","profile","email","api","offline_access" };
     private static readonly string[] _allGrants = { "authorization_code","client_credentials","refresh_token" };
@@ -237,6 +252,7 @@
         _selectedGrants  = _client.AllowedGrantTypes.Select(g => g.GrantType).ToHashSet();
         _accessTokenLife = _client.AccessTokenLifetimeSeconds;
         _refreshTokenLife = _client.RefreshTokenLifetimeDays;
+        _requireDpop     = _client.RequireDpop;
 
         _activeTokens = await Db.AccessTokens
             .Include(t => t.User)
@@ -257,6 +273,7 @@
         {
             _client.AccessTokenLifetimeSeconds = _accessTokenLife;
             _client.RefreshTokenLifetimeDays   = _refreshTokenLife;
+            _client.RequireDpop                = _requireDpop;
             _client.UpdatedAt = DateTime.UtcNow;
 
             // Replace redirect URIs
