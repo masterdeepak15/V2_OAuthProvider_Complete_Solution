@@ -276,9 +276,9 @@ public class WafMiddleware
 
     private static string GetClientIp(HttpContext ctx)
     {
-        var forwarded = ctx.Request.Headers["X-Forwarded-For"].FirstOrDefault();
-        if (!string.IsNullOrEmpty(forwarded))
-            return forwarded.Split(',')[0].Trim();
+        // UseForwardedHeaders has already put the proxy-reported client address into RemoteIpAddress. Do NOT read
+        // X-Forwarded-For again: whatever hops are left in it were supplied by the caller and are spoofable
+        // (it would let anyone pick their own IP and dodge the rate limits and IP blocks).
         return ctx.Connection.RemoteIpAddress?.ToString() ?? "0.0.0.0";
     }
 

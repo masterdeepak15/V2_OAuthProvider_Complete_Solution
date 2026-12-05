@@ -39,14 +39,15 @@ public static class ConnectEndpoints
         {
             var orgId = await svc.ResolveOrgAsync(org);
             var url = orgId == null ? null : await svc.StartAsync(provider, challenge, @return, state, orgId.Value);
-            return url == null ? Results.Json(new { error = "invalid_request" }, statusCode: 400) : Results.Redirect(url);
+            // A person's browser opens this URL, so a bad request gets a readable page, not raw JSON.
+            return url == null ? InvalidLinkPage() : Results.Redirect(url);
         });
 
         g.MapGet("/callback/{group}", async (string group, string? code, string? state, string? error, ConnectService svc) =>
         {
             var url = await svc.CallbackAsync(group, code, state, error);
             return url == null
-                ? Results.Text("This sign-in link is no longer valid. Return to the app and try again.", "text/plain", statusCode: 400)
+                ? InvalidLinkPage()
                 : Results.Redirect(url);
         });
 
@@ -82,6 +83,17 @@ public static class ConnectEndpoints
             return Results.NoContent();
         });
     }
+
+    // Static page, nothing from the request is echoed into it.
+    private const string InvalidLinkHtml =
+        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">" +
+        "<title>Link no longer valid</title><style>body{font-family:system-ui,sans-serif;background:#f5f6f8;color:#1f2430;display:flex;" +
+        "min-height:100vh;margin:0;align-items:center;justify-content:center}main{background:#fff;max-width:26rem;margin:1rem;padding:2rem;" +
+        "border-radius:12px;box-shadow:0 2px 12px rgba(0,0,0,.08)}h1{font-size:1.2rem;margin:0 0 .75rem}p{margin:0;line-height:1.5;color:#4a5160}</style>" +
+        "</head><body><main><h1>This sign-in link is no longer valid</h1><p>It may have expired, been used already, or been cancelled. " +
+        "Go back to the app you were using and press <b>Connect</b> again. You can close this tab.</p></main></body></html>";
+
+    private static IResult InvalidLinkPage() => Results.Content(InvalidLinkHtml, "text/html; charset=utf-8", statusCode: 400);
 
     private static string? Prop(JsonElement e, string name) =>
         e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String
