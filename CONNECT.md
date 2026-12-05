@@ -59,3 +59,11 @@ Built-in providers are read-only. Deleting a custom provider takes effect immedi
 CI (`.github/workflows/docker-publish.yml`) runs the tests and a vulnerable-package check, then publishes `linux/amd64` + `linux/arm64` images to `<DOCKERHUB_USERNAME>/oauth-provider` on every push to `main` (`latest` and `sha-<short>`) and on tags `vX.Y.Z` (`X.Y.Z`, `X.Y`). Pull requests only run the tests.
 
 On a server: copy `docker-compose.yml` and `.env.example` (as `.env`), set `OAUTH_IMAGE=<user>/oauth-provider:latest` plus the secrets, then `docker compose pull && docker compose up -d`. Pin a version tag (e.g. `:1.0.0`) instead of `latest` for repeatable deploys. Release: `git tag v1.0.0 && git push origin v1.0.0`.
+
+## Data, backups, restore
+
+The database and cookie-protection keys live in the Docker volume `oauth_provider_data`. It is declared `external` in `docker-compose.yml`, so `docker compose down -v` never deletes it; create it once with `docker volume create oauth_provider_data`. (A plain host folder bind mount does not work: SQLite fails with "disk I/O error" on Windows-mounted folders.)
+
+- Snapshot to `./backups` (safe while running): `./scripts/backup.sh`. Keep backups together with `.env` (`CONNECT_DATA_KEY` decrypts the saved client secrets, `JWT_SIGNING_KEY` signs tokens).
+- Restore: `docker compose down`, then `docker run --rm -v oauth_provider_data:/data -v "$PWD/backups":/b alpine sh -c "rm -rf /data/* && tar xzf /b/<file>.tgz -C /data && chown -R 1654:1654 /data"`, then `docker compose up -d`.
+- Only `docker volume rm oauth_provider_data` destroys the data.

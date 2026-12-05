@@ -20,10 +20,13 @@ services:
       Email__SmtpPassword: ${SMTP_PASSWORD:-}
       Email__FromEmail: ${SMTP_FROM_EMAIL:-noreply@oauthprovider.dev}
     volumes:
-      - oauth-data:/data        # SQLite DB + data-protection keys
+      - oauth-data:/data        # SQLite DB + data-protection keys (external volume: `down -v` never deletes it)
     ports:
       # Point the Cloudflare tunnel at http://localhost:${APP_PORT}. Loopback only: never expose directly.
       - "${APP_BIND:-127.0.0.1}:${APP_PORT:-8085}:8080"
 
 volumes:
   oauth-data:
+    # Created once with `docker volume create oauth_provider_data`; compose will not remove it.
+    external: true
+    name: ${DATA_VOLUME:-oauth_provider_data}
