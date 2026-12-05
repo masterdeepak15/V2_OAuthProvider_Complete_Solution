@@ -179,6 +179,16 @@ else
                 </div>
                 <button type="submit" class="btn btn-signin btn-primary w-100 text-white">Continue</button>
             </form>
+
+            @if (Model.GoogleOffered)
+            {
+                <div class="text-center text-muted small my-3">or</div>
+                <form method="post" asp-page-handler="Google">
+                    @Html.AntiForgeryToken()
+                    <input type="hidden" name="ReturnUrl" value="@Model.ReturnUrl"/>
+                    <button type="submit" class="btn btn-outline-secondary w-100">Continue with Google</button>
+                </form>
+            }
         }
 
         @if (Model.ViewMode == "password")

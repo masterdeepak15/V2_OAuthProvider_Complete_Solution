@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.HttpOverrides;
@@ -48,6 +49,26 @@ builder.Services.AddIdentity<ApplicationUser, IdentityRole>(options =>
 .AddEntityFrameworkStores<ApplicationDbContext>()
 .AddDefaultTokenProviders();
 
+// ── "Continue with Google" for organization apps ──────────────────────────────
+// One shared platform Google app. Registered only when configured, so with no credentials nothing changes.
+// Whether a given app shows the button is decided per organization (entitlement + org admin's choice).
+var googleLoginId = builder.Configuration["GoogleLogin:ClientId"];
+var googleLoginSecret = builder.Configuration["GoogleLogin:ClientSecret"];
+if (!string.IsNullOrWhiteSpace(googleLoginId) && !string.IsNullOrWhiteSpace(googleLoginSecret))
+{
+    builder.Services.AddAuthentication().AddGoogle("Google", o =>
+    {
+        o.ClientId = googleLoginId;
+        o.ClientSecret = googleLoginSecret;
+        o.SignInScheme = IdentityConstants.ExternalScheme;
+        o.CallbackPath = "/signin-google";                    // register https://<issuer>/signin-google at Google
+        o.SaveTokens = false;                                 // identity only: we never keep Google tokens
+        o.Scope.Clear();
+        o.Scope.Add("openid"); o.Scope.Add("email"); o.Scope.Add("profile");
+        o.ClaimActions.MapJsonKey("email_verified", "email_verified");
+    });
+}
+
 // ── Cookie auth (login/logout via static Razor Pages) ─────────────────────────
 builder.Services.ConfigureApplicationCookie(options =>
 {
@@ -97,6 +118,8 @@ builder.Services.AddScoped<IAccountSessionService, AccountSessionService>();
 builder.Services.AddSingleton(ConnectCrypto.FromConfig(builder.Configuration, builder.Environment.IsDevelopment()));
 builder.Services.AddScoped<ConnectService>();
 builder.Services.AddScoped<ConnectCustomProviderService>();
+builder.Services.AddScoped<OAuthProviderV2.Services.OrgSignIn.FederatedLoginService>();
+builder.Services.AddScoped<OAuthProviderV2.Services.OrgSignIn.OrgSignInService>();
 builder.Services.AddHostedService<ConnectPurgeService>();
 builder.Services.AddHttpClient(ConnectService.HttpClientName)
     .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler

@@ -823,6 +823,9 @@ namespace OAuthProviderV2.Migrations
                         .IsRequired()
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("AllowedEmailDomains")
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("BlockReason")
                         .HasColumnType("TEXT");
 
@@ -839,6 +842,9 @@ namespace OAuthProviderV2.Migrations
                         .HasColumnType("TEXT");
 
                     b.Property<bool>("FederatedLoginEnabled")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("GoogleLoginEnabled")
                         .HasColumnType("INTEGER");
 
                     b.Property<bool>("IsActive")
@@ -873,6 +879,10 @@ namespace OAuthProviderV2.Migrations
                         .HasColumnType("TEXT");
 
                     b.Property<string>("PendingOtpHash")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("SignupMode")
+                        .IsRequired()
                         .HasColumnType("TEXT");
 
                     b.Property<string>("Slug")

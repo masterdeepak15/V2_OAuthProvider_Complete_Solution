@@ -52,6 +52,11 @@ public class Organization
     public bool CustomProvidersEnabled { get; set; }        // may add its own custom OAuth providers
     public bool FederatedLoginEnabled { get; set; }         // may offer "Sign in with Google" to its users
 
+    // Chosen by the org admin (only effective while the entitlements above are on).
+    public bool GoogleLoginEnabled { get; set; }            // show "Continue with Google" on this org's apps
+    public string SignupMode { get; set; } = SignupModes.InviteOnly;   // who may create an account by signing in with Google
+    public string? AllowedEmailDomains { get; set; }        // comma separated, lowercase; used by SignupModes.AllowedDomains
+
     public string AdminEmail { get; set; } = string.Empty;
     public string? OwnerId { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
