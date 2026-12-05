@@ -50,26 +50,53 @@ public static class ConnectCatalog
             "", "scope", " ", None, TokenBasicAuth: true),
     };
 
-    // Built-in table + providers a super admin added from the console. Swapped atomically.
-    private sealed record Snapshot(IReadOnlyList<ConnectProvider> All, HashSet<string> Hosts);
-    private static volatile Snapshot _snap = Build(Array.Empty<ConnectProvider>());
+    // Built-in table + providers added from the console. Swapped atomically. Custom providers are keyed by
+    // owning organization (0 = platform, added by the super admin); an org only ever sees the built-ins,
+    // the platform's own custom providers, and its own.
+    private sealed record Snapshot(
+        IReadOnlyList<ConnectProvider> Platform,
+        IReadOnlyDictionary<int, IReadOnlyList<ConnectProvider>> PerOrg,
+        HashSet<string> Hosts);
+    private static volatile Snapshot _snap = Build(Array.Empty<(int, ConnectProvider)>());
 
-    private static Snapshot Build(IEnumerable<ConnectProvider> custom)
+    private static Snapshot Build(IEnumerable<(int OrgId, ConnectProvider P)> custom)
     {
-        var all = BuiltIn.Concat(custom).ToList();
-        var hosts = all.SelectMany(p => new[] { p.TokenUrl, p.RevokeUrl })
+        var rows = custom.ToList();
+        var platform = BuiltIn.Concat(rows.Where(r => r.OrgId == 0).Select(r => r.P)).ToList();
+        var perOrg = rows.Where(r => r.OrgId != 0).GroupBy(r => r.OrgId)
+            .ToDictionary(g => g.Key, g => (IReadOnlyList<ConnectProvider>)g.Select(r => r.P).ToList());
+        // Hosts are only an outbound allow-list; the URL always comes from a provider already resolved for the
+        // caller's org, so one org's hosts being listed here does not let another org reach them.
+        var hosts = platform.Concat(rows.Where(r => r.OrgId != 0).Select(r => r.P))
+            .SelectMany(p => new[] { p.TokenUrl, p.RevokeUrl })
             .Where(u => u != null).Select(u => new Uri(u!).Host).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        return new Snapshot(all, hosts);
+        return new Snapshot(platform, perOrg, hosts);
     }
 
-    public static void ReplaceCustom(IEnumerable<ConnectProvider> custom) => _snap = Build(custom);
+    public static void ReplaceCustom(IEnumerable<(int OrgId, ConnectProvider P)> custom) => _snap = Build(custom);
 
-    public static IReadOnlyList<ConnectProvider> All => _snap.All;
+    /// <summary>Platform view: built-ins + the super admin's custom providers.</summary>
+    public static IReadOnlyList<ConnectProvider> All => _snap.Platform;
 
-    public static ConnectProvider? Find(string? id) =>
-        id == null ? null : _snap.All.FirstOrDefault(p => p.Id == id);
+    /// <summary>What organization <paramref name="orgId"/> may use: platform view plus that org's own providers (0 = platform only).</summary>
+    public static IReadOnlyList<ConnectProvider> ForOrg(int orgId)
+    {
+        var s = _snap;
+        return orgId != 0 && s.PerOrg.TryGetValue(orgId, out var own) ? s.Platform.Concat(own).ToList() : s.Platform;
+    }
 
-    public static IEnumerable<string> Groups => _snap.All.Select(p => p.Group).Distinct();
+    public static ConnectProvider? Find(string? id, int orgId = 0)
+    {
+        if (id == null) return null;
+        var s = _snap;
+        // An org's own definition wins, but the validator refuses ids that clash with built-in/platform ones.
+        if (orgId != 0 && s.PerOrg.TryGetValue(orgId, out var own) && own.FirstOrDefault(p => p.Id == id) is { } mine) return mine;
+        return s.Platform.FirstOrDefault(p => p.Id == id);
+    }
+
+    public static IEnumerable<string> Groups => _snap.Platform.Select(p => p.Group).Distinct();
+
+    public static IEnumerable<string> GroupsFor(int orgId) => ForOrg(orgId).Select(p => p.Group).Distinct();
 
     public static string GroupName(string group) => group switch
     {

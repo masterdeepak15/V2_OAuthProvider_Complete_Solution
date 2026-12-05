@@ -210,7 +210,7 @@
         var old = _rows;
         _rows = _groups.ToDictionary(g => g, g => old.TryGetValue(g, out var r) ? r : new Row());
 
-        foreach (var s in await Db.ConnectGroupSettings.AsNoTracking().ToListAsync())
+        foreach (var s in await Db.ConnectGroupSettings.AsNoTracking().Where(x => x.OrganizationId == 0).ToListAsync())
             if (_rows.TryGetValue(s.Group, out var r))
             { r.ClientId = s.ClientId; r.Enabled = s.Enabled; r.HasSecret = !string.IsNullOrEmpty(s.EncryptedSecret); r.NewSecret = null; }
 
@@ -225,12 +225,12 @@
     private async Task SaveAsync(string group)
     {
         var row = _rows[group];
-        var rec = await Db.ConnectGroupSettings.FindAsync(group);
-        if (rec == null) { rec = new ConnectGroupSetting { Group = group }; Db.ConnectGroupSettings.Add(rec); }
+        var rec = await Db.ConnectGroupSettings.FindAsync(0, group);      // 0 = platform settings
+        if (rec == null) { rec = new ConnectGroupSetting { OrganizationId = 0, Group = group }; Db.ConnectGroupSettings.Add(rec); }
         rec.ClientId = row.ClientId?.Trim();
         rec.Enabled = row.Enabled;
         if (!string.IsNullOrWhiteSpace(row.NewSecret))
-            rec.EncryptedSecret = Crypto.Encrypt(row.NewSecret.Trim(), $"group-secret:{group}");
+            rec.EncryptedSecret = Crypto.Encrypt(row.NewSecret.Trim(), ConnectService.SecretContext(0, group));
         rec.UpdatedAt = DateTime.UtcNow;
         await Db.SaveChangesAsync();
         _message = $"{ConnectCatalog.GroupName(group)} saved."; _isError = false;

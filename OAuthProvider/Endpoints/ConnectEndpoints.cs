@@ -26,12 +26,19 @@ public static class ConnectEndpoints
                 return await next(ctx);
             });
 
-        g.MapGet("/v1/providers", async (ConnectService svc) =>
-            Results.Json(await svc.ListProvidersAsync(), ConnectService.Json));
-
-        g.MapGet("/v1/start/{provider}", async (string provider, string? challenge, string? @return, string? state, ConnectService svc) =>
+        // Optional ?org=<slug> selects an organization's own broker (its credentials, providers and return URLs).
+        // Without it the platform broker answers, exactly as before. An unknown / blocked / un-entitled org looks
+        // the same as one with nothing configured, so slugs cannot be probed.
+        g.MapGet("/v1/providers", async (string? org, ConnectService svc) =>
         {
-            var url = await svc.StartAsync(provider, challenge, @return, state);
+            var orgId = await svc.ResolveOrgAsync(org);
+            return Results.Json(orgId == null ? new List<ProviderInfo>() : await svc.ListProvidersAsync(orgId.Value), ConnectService.Json);
+        });
+
+        g.MapGet("/v1/start/{provider}", async (string provider, string? challenge, string? @return, string? state, string? org, ConnectService svc) =>
+        {
+            var orgId = await svc.ResolveOrgAsync(org);
+            var url = orgId == null ? null : await svc.StartAsync(provider, challenge, @return, state, orgId.Value);
             return url == null ? Results.Json(new { error = "invalid_request" }, statusCode: 400) : Results.Redirect(url);
         });
 
@@ -56,7 +63,9 @@ public static class ConnectEndpoints
         {
             var body = await ReadJson(http);
             if (body == null) return Results.Json(new { error = "invalid_request" }, statusCode: 400);
-            var (outcome, result) = await svc.RefreshAsync(Prop(body.Value, "provider"), Prop(body.Value, "refreshToken"));
+            var orgId = await svc.ResolveOrgAsync(Prop(body.Value, "org"));
+            if (orgId == null) return Results.Json(new { error = "invalid_grant" }, statusCode: 400);
+            var (outcome, result) = await svc.RefreshAsync(Prop(body.Value, "provider"), Prop(body.Value, "refreshToken"), orgId.Value);
             return outcome switch
             {
                 RefreshOutcome.Ok => Results.Json(result, ConnectService.Json),
@@ -68,7 +77,8 @@ public static class ConnectEndpoints
         g.MapPost("/v1/revoke", async (HttpContext http, ConnectService svc) =>
         {
             var body = await ReadJson(http);
-            if (body != null) await svc.RevokeAsync(Prop(body.Value, "provider"), Prop(body.Value, "token"));
+            if (body != null && await svc.ResolveOrgAsync(Prop(body.Value, "org")) is { } orgId)
+                await svc.RevokeAsync(Prop(body.Value, "provider"), Prop(body.Value, "token"), orgId);
             return Results.NoContent();
         });
     }

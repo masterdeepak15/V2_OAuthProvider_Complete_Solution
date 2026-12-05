@@ -78,13 +78,13 @@ public sealed class BrokerFactory : WebApplicationFactory<Program>
                        scope.ServiceProvider.GetRequiredService<ConnectCrypto>());
     }
 
-    public Task SeedGroup(string group, string clientId, string? secret, bool enabled = true) =>
+    public Task SeedGroup(string group, string clientId, string? secret, bool enabled = true, int orgId = 0) =>
         WithDb(async (db, crypto) =>
         {
-            var rec = await db.ConnectGroupSettings.FindAsync(group);
-            if (rec == null) { rec = new ConnectGroupSetting { Group = group }; db.ConnectGroupSettings.Add(rec); }
+            var rec = await db.ConnectGroupSettings.FindAsync(orgId, group);
+            if (rec == null) { rec = new ConnectGroupSetting { OrganizationId = orgId, Group = group }; db.ConnectGroupSettings.Add(rec); }
             rec.ClientId = clientId; rec.Enabled = enabled;
-            rec.EncryptedSecret = secret == null ? null : crypto.Encrypt(secret, $"group-secret:{group}");
+            rec.EncryptedSecret = secret == null ? null : crypto.Encrypt(secret, ConnectService.SecretContext(orgId, group));
             await db.SaveChangesAsync();
             return 0;
         });
@@ -94,6 +94,7 @@ public sealed class BrokerFactory : WebApplicationFactory<Program>
         ConnectRateLimiter.Reset();
         Upstream.Calls.Clear();
         await db.ConnectGroupSettings.ExecuteDeleteAsync();
+        await db.ConnectCustomProviders.ExecuteDeleteAsync();
         await db.ConnectStates.ExecuteDeleteAsync();
         await db.ConnectHandoffs.ExecuteDeleteAsync();
         await db.ConnectEvents.ExecuteDeleteAsync();

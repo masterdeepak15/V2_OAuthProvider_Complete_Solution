@@ -431,6 +431,9 @@ namespace OAuthProviderV2.Migrations
 
             modelBuilder.Entity("OAuthProviderV2.Models.ConnectCustomProvider", b =>
                 {
+                    b.Property<int>("OrganizationId")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("Id")
                         .HasColumnType("TEXT");
 
@@ -474,7 +477,7 @@ namespace OAuthProviderV2.Migrations
                     b.Property<DateTime>("UpdatedAt")
                         .HasColumnType("TEXT");
 
-                    b.HasKey("Id");
+                    b.HasKey("OrganizationId", "Id");
 
                     b.ToTable("ConnectCustomProviders");
                 });
@@ -488,6 +491,9 @@ namespace OAuthProviderV2.Migrations
                     b.Property<DateTime>("At")
                         .HasColumnType("TEXT");
 
+                    b.Property<int>("OrganizationId")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("Outcome")
                         .IsRequired()
                         .HasColumnType("TEXT");
@@ -500,11 +506,16 @@ namespace OAuthProviderV2.Migrations
 
                     b.HasIndex("At");
 
+                    b.HasIndex("OrganizationId", "At");
+
                     b.ToTable("ConnectEvents");
                 });
 
             modelBuilder.Entity("OAuthProviderV2.Models.ConnectGroupSetting", b =>
                 {
+                    b.Property<int>("OrganizationId")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("Group")
                         .HasColumnType("TEXT");
 
@@ -520,7 +531,7 @@ namespace OAuthProviderV2.Migrations
                     b.Property<DateTime>("UpdatedAt")
                         .HasColumnType("TEXT");
 
-                    b.HasKey("Group");
+                    b.HasKey("OrganizationId", "Group");
 
                     b.ToTable("ConnectGroupSettings");
                 });
@@ -567,6 +578,9 @@ namespace OAuthProviderV2.Migrations
                     b.Property<string>("FriendState")
                         .IsRequired()
                         .HasColumnType("TEXT");
+
+                    b.Property<int>("OrganizationId")
+                        .HasColumnType("INTEGER");
 
                     b.Property<string>("Provider")
                         .IsRequired()
@@ -812,11 +826,20 @@ namespace OAuthProviderV2.Migrations
                     b.Property<string>("BlockReason")
                         .HasColumnType("TEXT");
 
+                    b.Property<bool>("BrokerEnabled")
+                        .HasColumnType("INTEGER");
+
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("TEXT");
 
+                    b.Property<bool>("CustomProvidersEnabled")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("Description")
                         .HasColumnType("TEXT");
+
+                    b.Property<bool>("FederatedLoginEnabled")
+                        .HasColumnType("INTEGER");
 
                     b.Property<bool>("IsActive")
                         .HasColumnType("INTEGER");

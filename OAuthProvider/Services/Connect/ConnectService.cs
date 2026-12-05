@@ -51,10 +51,51 @@ public sealed class ConnectService
 
     public string CallbackUrl(string group) => $"{PublicBase}/connect/callback/{group}";
 
-    private async Task Audit(string provider, string outcome)
+    private async Task Audit(string provider, string outcome, int orgId = 0)
     {
-        _db.ConnectEvents.Add(new ConnectEvent { Provider = provider, Outcome = outcome });
+        _db.ConnectEvents.Add(new ConnectEvent { OrganizationId = orgId, Provider = provider, Outcome = outcome });
         await _db.SaveChangesAsync();
+    }
+
+    /// <summary>
+    /// AES-GCM associated data for a stored client secret. It binds the ciphertext to its organization and group,
+    /// so a secret copied into another org's (or group's) row fails authentication instead of being used.
+    /// Org 0 keeps the original context, so existing platform secrets stay readable.
+    /// </summary>
+    public static string SecretContext(int orgId, string group) =>
+        orgId == 0 ? $"group-secret:{group}" : $"group-secret:{orgId}:{group}";
+
+    /// <summary>Org 0 (platform) is always allowed; an org needs to be active, not blocked and entitled by the super admin.</summary>
+    private async Task<bool> OrgEligibleAsync(int orgId) =>
+        orgId == 0 || await _db.Organizations.AsNoTracking()
+            .AnyAsync(o => o.Id == orgId && o.IsActive && !o.IsBlocked && o.BrokerEnabled);
+
+    /// <summary>Maps the public org slug a client sends to an id. Null slug = platform (0). Unknown/ineligible = null.</summary>
+    public async Task<int?> ResolveOrgAsync(string? slug)
+    {
+        if (string.IsNullOrEmpty(slug)) return 0;
+        if (slug.Length > 64) return null;
+        slug = slug.ToLowerInvariant();
+        var id = await _db.Organizations.AsNoTracking().Where(o => o.Slug == slug).Select(o => (int?)o.Id).FirstOrDefaultAsync();
+        return id != null && await OrgEligibleAsync(id.Value) ? id : null;
+    }
+
+    /// <summary>
+    /// Where the browser may be sent back. Platform: the fixed Friend forms. Organization: exactly a redirect URI
+    /// registered on one of that organization's enabled clients (no query/fragment, https or loopback http).
+    /// </summary>
+    public async Task<bool> IsAllowedReturnAsync(int orgId, string? ret)
+    {
+        if (orgId == 0) return IsAllowedReturn(ret);
+        if (string.IsNullOrEmpty(ret) || ret.Length > 500) return false;
+        if (ret.Any(c => c < 0x21 || c > 0x7e) || ret.Contains('\\') || ret.Contains('?') || ret.Contains('#') || ret.Contains('@'))
+            return false;
+        if (!Uri.TryCreate(ret, UriKind.Absolute, out var u) || !string.IsNullOrEmpty(u.UserInfo)) return false;
+        var loopbackHttp = u.Scheme == "http" && (u.Host == "127.0.0.1" || u.Host == "localhost");
+        if (u.Scheme != "https" && !loopbackHttp) return false;
+        return await _db.OAuthClients.AsNoTracking()
+            .Where(c => c.OrganizationId == orgId && c.IsEnabled)
+            .AnyAsync(c => c.RedirectUris.Any(r => r.Uri == ret));
     }
 
     /// <summary>The five accepted forms for the Friend return address (BROKER-SPEC 2.2).</summary>
@@ -79,11 +120,12 @@ public sealed class ConnectService
         s.All(c => char.IsAsciiLetterOrDigit(c) || c == '-' || c == '_');
 
     // ── 1. providers ─────────────────────────────────────────────────────────
-    public async Task<List<ProviderInfo>> ListProvidersAsync()
+    public async Task<List<ProviderInfo>> ListProvidersAsync(int orgId = 0)
     {
-        var settings = await _db.ConnectGroupSettings.AsNoTracking().ToDictionaryAsync(s => s.Group);
         var list = new List<ProviderInfo>();
-        foreach (var p in ConnectCatalog.All)
+        if (!await OrgEligibleAsync(orgId)) return list;
+        var settings = await _db.ConnectGroupSettings.AsNoTracking().Where(s => s.OrganizationId == orgId).ToDictionaryAsync(s => s.Group);
+        foreach (var p in ConnectCatalog.ForOrg(orgId))
         {
             if (!settings.TryGetValue(p.Group, out var s) || string.IsNullOrWhiteSpace(s.ClientId)) continue;
             var device = p.Kind == ProviderKind.Device;
@@ -93,24 +135,27 @@ public sealed class ConnectService
         return list;
     }
 
-    private async Task<(string clientId, string secret)?> ReadyCredentialsAsync(ConnectProvider p)
+    /// <summary>The only place client credentials are read: always for one org, and only while that org is eligible.</summary>
+    private async Task<(string clientId, string secret)?> ReadyCredentialsAsync(int orgId, ConnectProvider p)
     {
-        var s = await _db.ConnectGroupSettings.AsNoTracking().FirstOrDefaultAsync(x => x.Group == p.Group);
+        if (!await OrgEligibleAsync(orgId)) return null;
+        var s = await _db.ConnectGroupSettings.AsNoTracking()
+            .FirstOrDefaultAsync(x => x.OrganizationId == orgId && x.Group == p.Group);
         if (s is not { Enabled: true } || string.IsNullOrWhiteSpace(s.ClientId) || string.IsNullOrEmpty(s.EncryptedSecret))
             return null;
-        var secret = _crypto.Decrypt(s.EncryptedSecret, $"group-secret:{p.Group}");
+        var secret = _crypto.Decrypt(s.EncryptedSecret, SecretContext(orgId, p.Group));
         return secret == null ? null : (s.ClientId!, secret);
     }
 
     // ── 2. start ─────────────────────────────────────────────────────────────
     /// <returns>Redirect URL, or null when the request is invalid (caller answers 400).</returns>
-    public async Task<string?> StartAsync(string provider, string? challenge, string? ret, string? state)
+    public async Task<string?> StartAsync(string provider, string? challenge, string? ret, string? state, int orgId = 0)
     {
-        var p = ConnectCatalog.Find(provider);
+        var p = ConnectCatalog.Find(provider, orgId);
         if (p is not { Kind: ProviderKind.Relay }) return null;
-        if (!IsB64Url(challenge, 43, 43) || !IsAllowedReturn(ret)) return null;
+        if (!IsB64Url(challenge, 43, 43) || !await IsAllowedReturnAsync(orgId, ret)) return null;
         if (state is { Length: > 512 } || (state != null && state.Any(char.IsControl))) return null;
-        var creds = await ReadyCredentialsAsync(p);
+        var creds = await ReadyCredentialsAsync(orgId, p);
         if (creds == null) return null;
 
         var upstreamState = RandomToken();
@@ -118,6 +163,7 @@ public sealed class ConnectService
         _db.ConnectStates.Add(new ConnectState
         {
             StateHash = Sha256Hex(upstreamState),
+            OrganizationId = orgId,
             Provider = p.Id,
             FriendChallenge = challenge!,
             ReturnUrl = ret!,
@@ -140,7 +186,7 @@ public sealed class ConnectService
             q.Add((p.ScopeParam, p.ScopeSeparator == " " ? p.Scopes : p.Scopes.Replace(" ", p.ScopeSeparator)));
         q.AddRange(p.ExtraAuthorizeParams.Select(e => (e.Key, e.Value)));
 
-        await Audit(p.Id, "started");
+        await Audit(p.Id, "started", orgId);
         return p.AuthorizeUrl + "?" + string.Join("&", q.Select(kv => $"{Uri.EscapeDataString(kv.Item1)}={Uri.EscapeDataString(kv.Item2)}"));
     }
 
@@ -156,7 +202,9 @@ public sealed class ConnectService
         if (await _db.ConnectStates.Where(s => s.StateHash == hash).ExecuteDeleteAsync() != 1) return null;
         if (rec.ExpiresAt < DateTime.UtcNow) return null;
 
-        var p = ConnectCatalog.Find(rec.Provider);
+        // The org comes from the state row we created in StartAsync, never from the callback URL.
+        var orgId = rec.OrganizationId;
+        var p = ConnectCatalog.Find(rec.Provider, orgId);
         if (p == null || p.Group != group) return null;
 
         string Back(string err) => $"{rec.ReturnUrl}?error={err}&state={Uri.EscapeDataString(rec.FriendState)}";
@@ -164,14 +212,14 @@ public sealed class ConnectService
         if (!string.IsNullOrEmpty(error))
         {
             var refused = error == "access_denied";
-            await Audit(p.Id, refused ? "refused" : "failed");
+            await Audit(p.Id, refused ? "refused" : "failed", orgId);
             return Back(refused ? "access_denied" : "failed");
         }
-        if (string.IsNullOrEmpty(code) || code.Length > 2048) { await Audit(p.Id, "failed"); return Back("failed"); }
+        if (string.IsNullOrEmpty(code) || code.Length > 2048) { await Audit(p.Id, "failed", orgId); return Back("failed"); }
 
         try
         {
-            var creds = await ReadyCredentialsAsync(p);
+            var creds = await ReadyCredentialsAsync(orgId, p);
             var verifier = _crypto.Decrypt(rec.EncryptedUpstreamVerifier, "upstream-verifier");
             if (creds == null || verifier == null) throw new UpstreamException();
 
@@ -197,14 +245,14 @@ public sealed class ConnectService
                     ExpiresAt = DateTime.UtcNow + HandoffLifetime,
                 });
                 await _db.SaveChangesAsync();
-                await Audit(p.Id, "connected");
+                await Audit(p.Id, "connected", orgId);
                 return $"{rec.ReturnUrl}?handoff={Uri.EscapeDataString(handoffId)}&state={Uri.EscapeDataString(rec.FriendState)}";
             }
         }
         catch (UpstreamException)
         {
             _log.LogWarning("Connect: token exchange failed for {Provider}", p.Id);
-            await Audit(p.Id, "failed");
+            await Audit(p.Id, "failed", orgId);
             return Back("failed");
         }
     }
@@ -230,12 +278,12 @@ public sealed class ConnectService
     }
 
     // ── 5. refresh ───────────────────────────────────────────────────────────
-    public async Task<(RefreshOutcome outcome, RefreshResult? result)> RefreshAsync(string? provider, string? refreshToken)
+    public async Task<(RefreshOutcome outcome, RefreshResult? result)> RefreshAsync(string? provider, string? refreshToken, int orgId = 0)
     {
-        var p = ConnectCatalog.Find(provider);
+        var p = ConnectCatalog.Find(provider, orgId);
         if (p is not { Kind: ProviderKind.Relay } || string.IsNullOrEmpty(refreshToken) || refreshToken.Length > 4096)
             return (RefreshOutcome.InvalidGrant, null);
-        var creds = await ReadyCredentialsAsync(p);
+        var creds = await ReadyCredentialsAsync(orgId, p);
         if (creds == null) return (RefreshOutcome.Upstream, null);
 
         try
@@ -256,45 +304,45 @@ public sealed class ConnectService
                     if (err is "invalid_refresh_token" or "invalid_grant" or "token_revoked" or "token_expired"
                         or "invalid_client" or "bad_client_secret" or "invalid_code")
                     {
-                        await Audit(p.Id, "failed");
+                        await Audit(p.Id, "failed", orgId);
                         return (RefreshOutcome.InvalidGrant, null);
                     }
-                    await Audit(p.Id, "failed");
+                    await Audit(p.Id, "failed", orgId);
                     return (RefreshOutcome.Upstream, null);
                 }
                 if (status is 400 or 401 && (err is "invalid_grant" or "invalid_client" or "unauthorized_client"))
                 {
-                    await Audit(p.Id, "failed");
+                    await Audit(p.Id, "failed", orgId);
                     return (RefreshOutcome.InvalidGrant, null);
                 }
                 var t = status is >= 200 and < 300 && root is { ValueKind: JsonValueKind.Object } ? Normalize(p, root.Value) : null;
-                if (t == null) { await Audit(p.Id, "failed"); return (RefreshOutcome.Upstream, null); }
-                await Audit(p.Id, "refreshed");
+                if (t == null) { await Audit(p.Id, "failed", orgId); return (RefreshOutcome.Upstream, null); }
+                await Audit(p.Id, "refreshed", orgId);
                 return (RefreshOutcome.Ok, new RefreshResult(t.AccessToken, t.RefreshToken, t.ExpiresIn));
             }
         }
         catch (UpstreamException)
         {
             _log.LogWarning("Connect: refresh upstream failure for {Provider}", p.Id);
-            await Audit(p.Id, "failed");
+            await Audit(p.Id, "failed", orgId);
             return (RefreshOutcome.Upstream, null);
         }
     }
 
     // ── 6. revoke (best effort) ──────────────────────────────────────────────
-    public async Task RevokeAsync(string? provider, string? token)
+    public async Task RevokeAsync(string? provider, string? token, int orgId = 0)
     {
-        var p = ConnectCatalog.Find(provider);
+        var p = ConnectCatalog.Find(provider, orgId);
         if (p?.RevokeUrl == null || string.IsNullOrEmpty(token) || token.Length > 4096) return;
         try
         {
-            var creds = await ReadyCredentialsAsync(p);
+            var creds = await ReadyCredentialsAsync(orgId, p);
             if (creds == null) return;
             var req = new HttpRequestMessage(HttpMethod.Post, p.RevokeUrl);
             if (p.Id == "slack") req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
             else req.Content = new FormUrlEncodedContent(new Dictionary<string, string> { ["token"] = token });
             using var resp = await SendAsync(req);
-            await Audit(p.Id, "revoked");
+            await Audit(p.Id, "revoked", orgId);
         }
         catch (UpstreamException) { /* best effort */ }
     }
@@ -398,6 +446,10 @@ public sealed class ConnectService
         await _db.ConnectHandoffs.Where(h => h.ExpiresAt < now).ExecuteDeleteAsync();
         await _db.ConnectStates.Where(s => s.ExpiresAt < now).ExecuteDeleteAsync();
         await _db.ConnectEvents.Where(e => e.At < now.AddDays(-90)).ExecuteDeleteAsync();
+
+        // A deleted organization must not leave encrypted secrets or providers behind.
+        await _db.ConnectGroupSettings.Where(s => s.OrganizationId != 0 && !_db.Organizations.Any(o => o.Id == s.OrganizationId)).ExecuteDeleteAsync();
+        await _db.ConnectCustomProviders.Where(p => p.OrganizationId != 0 && !_db.Organizations.Any(o => o.Id == p.OrganizationId)).ExecuteDeleteAsync();
     }
 }
 

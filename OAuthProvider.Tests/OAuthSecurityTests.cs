@@ -35,7 +35,7 @@ public class OAuthSecurityTests : IAsyncLifetime
         _c = f.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
     }
 
-    public async Task InitializeAsync() { await _f.ResetBroker(); ConnectCatalog.ReplaceCustom(Array.Empty<ConnectProvider>()); }
+    public async Task InitializeAsync() { await _f.ResetBroker(); ConnectCatalog.ReplaceCustom(Array.Empty<(int, ConnectProvider)>()); }
     public Task DisposeAsync() => Task.CompletedTask;
 
     // ── fixtures ─────────────────────────────────────────────────────────────
