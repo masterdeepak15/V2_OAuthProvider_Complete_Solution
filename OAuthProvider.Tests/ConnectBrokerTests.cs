@@ -61,6 +61,9 @@ public sealed class BrokerFactory : WebApplicationFactory<Program>
         Environment.SetEnvironmentVariable("Connect__RequireHttps", "false");
         Environment.SetEnvironmentVariable("Connect__DataKey", Convert.ToBase64String(new byte[32].Select((_, i) => (byte)(i + 1)).ToArray()));
         Environment.SetEnvironmentVariable("Jwt__Issuer", "https://console.test");
+        // Platform Google app for "Continue with Google": fake values, the handler only builds the redirect in tests.
+        Environment.SetEnvironmentVariable("GoogleLogin__ClientId", "test-google-id.apps.googleusercontent.com");
+        Environment.SetEnvironmentVariable("GoogleLogin__ClientSecret", "test-google-secret");
     }
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
@@ -78,13 +81,13 @@ public sealed class BrokerFactory : WebApplicationFactory<Program>
                        scope.ServiceProvider.GetRequiredService<ConnectCrypto>());
     }
 
-    public Task SeedGroup(string group, string clientId, string? secret, bool enabled = true) =>
+    public Task SeedGroup(string group, string clientId, string? secret, bool enabled = true, int orgId = 0) =>
         WithDb(async (db, crypto) =>
         {
-            var rec = await db.ConnectGroupSettings.FindAsync(group);
-            if (rec == null) { rec = new ConnectGroupSetting { Group = group }; db.ConnectGroupSettings.Add(rec); }
+            var rec = await db.ConnectGroupSettings.FindAsync(orgId, group);
+            if (rec == null) { rec = new ConnectGroupSetting { OrganizationId = orgId, Group = group }; db.ConnectGroupSettings.Add(rec); }
             rec.ClientId = clientId; rec.Enabled = enabled;
-            rec.EncryptedSecret = secret == null ? null : crypto.Encrypt(secret, $"group-secret:{group}");
+            rec.EncryptedSecret = secret == null ? null : crypto.Encrypt(secret, ConnectService.SecretContext(orgId, group));
             await db.SaveChangesAsync();
             return 0;
         });
@@ -94,6 +97,7 @@ public sealed class BrokerFactory : WebApplicationFactory<Program>
         ConnectRateLimiter.Reset();
         Upstream.Calls.Clear();
         await db.ConnectGroupSettings.ExecuteDeleteAsync();
+        await db.ConnectCustomProviders.ExecuteDeleteAsync();
         await db.ConnectStates.ExecuteDeleteAsync();
         await db.ConnectHandoffs.ExecuteDeleteAsync();
         await db.ConnectEvents.ExecuteDeleteAsync();

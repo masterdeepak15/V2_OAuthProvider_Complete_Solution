@@ -60,6 +60,32 @@ CI (`.github/workflows/docker-publish.yml`) runs the tests and a vulnerable-pack
 
 On a server: copy `docker-compose.yml` and `.env.example` (as `.env`), set `OAUTH_IMAGE=<user>/oauth-provider:latest` plus the secrets, then `docker compose pull && docker compose up -d`. Pin a version tag (e.g. `:1.0.0`) instead of `latest` for repeatable deploys. Release: `git tag v1.0.0 && git push origin v1.0.0`.
 
+## Organizations running their own app (multi-tenant)
+
+Each organization can run its own sign-up and its own broker. You (super admin) grant services per organization
+(**Super Admin → Organizations → Services**: *Broker*, *Custom providers*, *Google sign-in*; all off by default).
+The org admin then configures everything for their own app under **Sign-in & Connections**. Users configure nothing.
+
+**Sign up / sign in with Google (shared platform Google app)**
+1. In Google Cloud Console create one OAuth client (type *Web*), consent screen *External* and **Published** (in *Testing* only
+   100 listed users can sign in). Scopes `openid email profile` are not sensitive, so no Google verification review is needed.
+2. Authorized redirect URI: `https://<OAUTH_DOMAIN>/signin-google`
+3. Put the values in `.env` (`GOOGLE_LOGIN_CLIENT_ID`, `GOOGLE_LOGIN_CLIENT_SECRET`) and restart. Empty = feature off.
+4. Grant an org *Google sign-in*; its admin switches it on and picks the sign-up mode:
+   *Invitation only* (default), *Only these email domains* (exact domains), or *Anyone with a verified Google email*.
+
+The button only appears for an app whose organization is entitled and has it on. Rules enforced in code: the Google email must be
+verified; accounts are matched by Google's stable id; an existing unverified/invited account is linked and its old password is
+removed; an email that belongs to another organization or to the platform admin is never linked; the org's user limit applies;
+a new user is added as a member and assigned to the app's project so they can use it immediately.
+
+**Org broker (their own provider credentials)**
+The app passes its org slug: `GET /connect/v1/providers?org=<slug>`, `GET /connect/v1/start/<provider>?org=<slug>&…`,
+and `"org":"<slug>"` in the `refresh` / `revoke` bodies. Without `org` the platform broker (Friend) answers as before.
+The browser is only sent back to a redirect URI registered on one of that organization's enabled OAuth clients.
+Each org registers `https://<OAUTH_DOMAIN>/connect/callback/<group>` at its own provider. Client secrets are encrypted per
+organization; blocking an org or revoking its entitlement switches it off immediately, even mid sign-in.
+
 ## Data, backups, restore
 
 The database and cookie-protection keys live in the Docker volume `oauth_provider_data`. It is declared `external` in `docker-compose.yml`, so `docker compose down -v` never deletes it; create it once with `docker volume create oauth_provider_data`. (A plain host folder bind mount does not work: SQLite fails with "disk I/O error" on Windows-mounted folders.)

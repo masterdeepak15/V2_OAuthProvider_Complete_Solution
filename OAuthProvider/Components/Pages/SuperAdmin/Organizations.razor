@@ -1,6 +1,7 @@
 @page "/super/organizations"
 @inject ApplicationDbContext Db
 @inject IOrganizationService OrgSvc
+@inject OAuthProviderV2.Services.OrgSignIn.OrgSignInService SignInSvc
 @attribute [Microsoft.AspNetCore.Authorization.Authorize(Roles = "SuperAdmin")]
 
 <PageTitle>Organizations — Super Admin</PageTitle>
@@ -31,6 +32,7 @@
                         <th>Projects</th>
                         <th>Limits (U/P/C)</th>
                         <th>Status</th>
+                        <th>Services</th>
                         <th>Created</th>
                         <th>Actions</th>
                     </tr>
@@ -55,6 +57,14 @@
                                 else
                                 { <span class="badge bg-success">Active</span> }
                             </td>
+                            <td class="small">
+                                <label class="d-block" title="May run its own /connect broker with its own provider credentials">
+                                    <input type="checkbox" checked="@org.BrokerEnabled" @onchange="e => SetServicesAsync(org, broker: (bool)e.Value!)"/> Broker</label>
+                                <label class="d-block" title="May add its own custom OAuth providers (needs Broker)">
+                                    <input type="checkbox" checked="@org.CustomProvidersEnabled" @onchange="e => SetServicesAsync(org, custom: (bool)e.Value!)"/> Custom providers</label>
+                                <label class="d-block" title="May offer Continue with Google to its users">
+                                    <input type="checkbox" checked="@org.FederatedLoginEnabled" @onchange="e => SetServicesAsync(org, federated: (bool)e.Value!)"/> Google sign-in</label>
+                            </td>
                             <td class="small text-muted">@org.CreatedAt.ToString("MMM d, yyyy")</td>
                             <td>
                                 <div class="d-flex gap-1">
@@ -74,7 +84,7 @@
                         @if (org.IsBlocked && !string.IsNullOrEmpty(org.BlockReason))
                         {
                             <tr class="table-danger">
-                                <td colspan="8" class="px-4 small text-danger py-1">
+                                <td colspan="9" class="px-4 small text-danger py-1">
                                     Block reason: @org.BlockReason
                                 </td>
                             </tr>
@@ -146,6 +156,14 @@
     private async Task LoadAsync()
     {
         _orgs = await OrgSvc.GetAllAsync();
+    }
+
+    /// Grants or revokes a platform service for one organization (takes effect immediately).
+    private async Task SetServicesAsync(Organization org, bool? broker = null, bool? custom = null, bool? federated = null)
+    {
+        var err = await SignInSvc.SetEntitlementsAsync(org.Id, broker ?? org.BrokerEnabled, custom ?? org.CustomProvidersEnabled, federated ?? org.FederatedLoginEnabled);
+        _message = err ?? $"Services updated for {org.Name}.";
+        await LoadAsync();
     }
 
     private void StartBlock(Organization org) { _blockingOrg = org; _blockReason = ""; }

@@ -50,11 +50,13 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser>
     {
         base.OnModelCreating(b);
 
-        b.Entity<ConnectGroupSetting>().HasKey(x => x.Group);
+        // OrganizationId 0 = platform. Deliberately no FK to Organizations (0 has no row); orphans of a
+        // deleted organization are removed by ConnectService.PurgeAsync.
+        b.Entity<ConnectGroupSetting>().HasKey(x => new { x.OrganizationId, x.Group });
         b.Entity<ConnectState>(e => { e.HasKey(x => x.StateHash); e.HasIndex(x => x.ExpiresAt); });
         b.Entity<ConnectHandoff>(e => { e.HasKey(x => x.HandoffHash); e.HasIndex(x => x.ExpiresAt); });
-        b.Entity<ConnectEvent>().HasIndex(x => x.At);
-        b.Entity<ConnectCustomProvider>().HasKey(x => x.Id);
+        b.Entity<ConnectEvent>(e => { e.HasIndex(x => x.At); e.HasIndex(x => new { x.OrganizationId, x.At }); });
+        b.Entity<ConnectCustomProvider>().HasKey(x => new { x.OrganizationId, x.Id });
 
         // ── ApplicationUser ───────────────────────────────────────────────────
         b.Entity<ApplicationUser>(e =>

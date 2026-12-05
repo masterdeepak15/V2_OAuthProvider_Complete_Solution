@@ -45,6 +45,18 @@ public class Organization
     public int MaxUsers { get; set; } = 50;
     public int MaxProjects { get; set; } = 10;
     public int MaxClients { get; set; } = 20;
+
+    // Entitlements: granted by the super admin only, all off by default. The org admin configures
+    // what is enabled here; they can never switch these on themselves.
+    public bool BrokerEnabled { get; set; }                 // may run /connect with its own provider credentials
+    public bool CustomProvidersEnabled { get; set; }        // may add its own custom OAuth providers
+    public bool FederatedLoginEnabled { get; set; }         // may offer "Sign in with Google" to its users
+
+    // Chosen by the org admin (only effective while the entitlements above are on).
+    public bool GoogleLoginEnabled { get; set; }            // show "Continue with Google" on this org's apps
+    public string SignupMode { get; set; } = SignupModes.InviteOnly;   // who may create an account by signing in with Google
+    public string? AllowedEmailDomains { get; set; }        // comma separated, lowercase; used by SignupModes.AllowedDomains
+
     public string AdminEmail { get; set; } = string.Empty;
     public string? OwnerId { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;

@@ -1,0 +1,236 @@
+@page "/settings/signin"
+@inject ApplicationDbContext Db
+@inject AuthenticationStateProvider AuthStateProvider
+@inject IConfiguration Config
+@inject OAuthProviderV2.Services.OrgSignIn.OrgSignInService Svc
+@inject OAuthProviderV2.Services.OrgSignIn.FederatedLoginService Fed
+@inject OAuthProviderV2.Services.Connect.ConnectCustomProviderService Custom
+@using OAuthProviderV2.Services.OrgSignIn
+@using OAuthProviderV2.Services.Connect
+@attribute [Microsoft.AspNetCore.Authorization.Authorize(Roles = "OrgAdmin")]
+
+<PageTitle>Sign-in &amp; Connections — OAuth Provider</PageTitle>
+
+<div class="mb-4">
+    <h4 class="fw-bold">Sign-in &amp; Connections</h4>
+    <p class="text-muted mb-0">Decide who can sign up to your apps, and connect your own provider accounts. Your settings apply to your organization only.</p>
+</div>
+
+@if (!string.IsNullOrEmpty(_message))
+{ <div class="alert alert-@(_isError ? "danger" : "success") small">@_message</div> }
+
+@if (_org == null)
+{
+    <div class="alert alert-warning">Organization not found.</div>
+}
+else
+{
+    <div class="card border-0 shadow-sm mb-4">
+        <div class="card-header bg-white py-3"><h6 class="mb-0 fw-semibold">Who can sign up</h6></div>
+        <div class="card-body">
+            <p class="small text-muted">Applies when someone signs in with Google to one of your apps for the first time. People you already invited can always sign in.</p>
+            <div class="row g-3">
+                <div class="col-md-5">
+                    <label class="form-label fw-medium">Sign-up mode</label>
+                    <select class="form-select" @bind="_mode">
+                        <option value="@SignupModes.InviteOnly">Invitation only</option>
+                        <option value="@SignupModes.AllowedDomains">Only these email domains</option>
+                        <option value="@SignupModes.Open">Anyone with a verified Google email</option>
+                    </select>
+                </div>
+                @if (_mode == SignupModes.AllowedDomains)
+                {
+                    <div class="col-md-7">
+                        <label class="form-label fw-medium">Allowed email domains</label>
+                        <input class="form-control" @bind="_domains" placeholder="acme.com, partner.org"/>
+                        <div class="form-text">Exact domains; sub-domains are not included.</div>
+                    </div>
+                }
+                @if (_mode == SignupModes.Open)
+                {
+                    <div class="col-12"><div class="alert alert-warning small mb-0">Anyone with a Google account can create an account and use your app, up to your user limit (@_org.MaxUsers).</div></div>
+                }
+            </div>
+            <hr/>
+            <div class="form-check form-switch">
+                <input type="checkbox" class="form-check-input" id="g" @bind="_google" disabled="@(!_org.FederatedLoginEnabled)"/>
+                <label class="form-check-label fw-medium" for="g">Offer “Continue with Google” on my apps' sign-in page</label>
+            </div>
+            @if (!_org.FederatedLoginEnabled)
+            { <div class="form-text text-warning">Not enabled for your organization yet. Ask the platform administrator.</div> }
+            else if (!Fed.PlatformGoogleConfigured)
+            { <div class="form-text text-warning">The platform's Google app has not been configured yet, so the button will not appear.</div> }
+            <button class="btn btn-primary mt-3" @onclick="SavePolicyAsync">Save</button>
+        </div>
+    </div>
+
+    <div class="card border-0 shadow-sm mb-4">
+        <div class="card-header bg-white py-3"><h6 class="mb-0 fw-semibold">Your app's connection details</h6></div>
+        <div class="card-body small">
+            <div>Organization slug: <code>@_org.Slug</code></div>
+            <div class="text-muted mt-1">Your app uses it as <code>?org=@_org.Slug</code> when it calls <code>@PublicBase/connect/v1/…</code>. After sign-in it is sent back only to a redirect URI registered on one of your clients.</div>
+        </div>
+    </div>
+
+    @if (!_org.BrokerEnabled)
+    {
+        <div class="alert alert-secondary small">Connections to other providers (Google APIs, Slack, …) are not enabled for your organization. Ask the platform administrator.</div>
+    }
+    else
+    {
+        <div class="card border-0 shadow-sm mb-4">
+            <div class="card-header bg-white py-3"><h6 class="mb-0 fw-semibold">Your provider credentials</h6></div>
+            <div class="card-body p-0">
+                <table class="table table-sm align-middle mb-0">
+                    <thead><tr><th class="ps-3">Provider</th><th>Client ID</th><th>Client secret</th><th>On</th><th></th></tr></thead>
+                    <tbody>
+                    @foreach (var g in _groups)
+                    {
+                        var row = _rows[g.Group];
+                        <tr>
+                            <td class="ps-3">
+                                <strong>@g.Name</strong>
+                                @if (!g.IsDevice)
+                                { <div class="text-muted" style="font-size:.75rem">Redirect URI: <code>@PublicBase/connect/callback/@g.Group</code></div> }
+                            </td>
+                            <td><input class="form-control form-control-sm" @bind="row.ClientId"/></td>
+                            <td>
+                                @if (g.IsDevice) { <span class="text-muted small">not needed</span> }
+                                else { <input type="password" class="form-control form-control-sm" @bind="row.NewSecret" autocomplete="new-password" placeholder="@(g.HasSecret ? "•••••• saved (type to replace)" : "client secret")"/> }
+                            </td>
+                            <td><input type="checkbox" class="form-check-input" @bind="row.Enabled"/></td>
+                            <td class="pe-3"><button class="btn btn-sm btn-outline-primary" @onclick="() => SaveGroupAsync(g.Group)">Save</button></td>
+                        </tr>
+                    }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+        @if (_org.CustomProvidersEnabled)
+        {
+            <div class="card border-0 shadow-sm mb-4">
+                <div class="card-header bg-white py-3 d-flex justify-content-between">
+                    <h6 class="mb-0 fw-semibold">Your own providers</h6>
+                    <button class="btn btn-sm btn-outline-primary" @onclick="NewProvider">Add provider</button>
+                </div>
+                <div class="card-body">
+                    @if (_edit != null)
+                    {
+                        <div class="row g-2 mb-3">
+                            <div class="col-md-3"><label class="form-label small">Id</label><input class="form-control form-control-sm" @bind="_edit.Id" disabled="@_editingExisting" placeholder="acme-idp"/></div>
+                            <div class="col-md-3"><label class="form-label small">Name</label><input class="form-control form-control-sm" @bind="_edit.Name"/></div>
+                            <div class="col-md-3"><label class="form-label small">Credential group</label><input class="form-control form-control-sm" @bind="_edit.Group" placeholder="acme-idp"/></div>
+                            <div class="col-md-3"><label class="form-label small">Scope parameter</label><input class="form-control form-control-sm" @bind="_edit.ScopeParam"/></div>
+                            <div class="col-md-6"><label class="form-label small">Authorize URL (https)</label><input class="form-control form-control-sm" @bind="_edit.AuthorizeUrl"/></div>
+                            <div class="col-md-6"><label class="form-label small">Token URL (https)</label><input class="form-control form-control-sm" @bind="_edit.TokenUrl"/></div>
+                            <div class="col-md-6"><label class="form-label small">Revoke URL (optional)</label><input class="form-control form-control-sm" @bind="_edit.RevokeUrl"/></div>
+                            <div class="col-md-6"><label class="form-label small">Scopes (space separated)</label><input class="form-control form-control-sm" @bind="_edit.Scopes"/></div>
+                            <div class="col-md-4"><label class="form-label small">Scope separator</label>
+                                <select class="form-select form-select-sm" @bind="_edit.ScopeSeparator"><option value=" ">space</option><option value=",">comma</option></select></div>
+                            <div class="col-md-5"><label class="form-label small">Extra authorize parameters</label><input class="form-control form-control-sm" @bind="_edit.ExtraAuthorizeParams" placeholder="access_type=offline"/></div>
+                            <div class="col-md-3 d-flex align-items-end"><div class="form-check"><input type="checkbox" class="form-check-input" id="ba" @bind="_edit.TokenBasicAuth"/><label class="form-check-label small" for="ba">Client auth via HTTP Basic</label></div></div>
+                        </div>
+                        <button class="btn btn-sm btn-primary" @onclick="SaveProviderAsync">Save provider</button>
+                        <button class="btn btn-sm btn-link" @onclick="() => _edit = null">Cancel</button>
+                    }
+                    <table class="table table-sm mb-0 mt-2">
+                        <tbody>
+                        @foreach (var p in _custom)
+                        {
+                            <tr><td><code>@p.Id</code></td><td>@p.Name</td><td class="text-end">
+                                <button class="btn btn-sm btn-outline-secondary" @onclick="() => EditProvider(p)">Edit</button>
+                                <button class="btn btn-sm btn-outline-danger" @onclick="() => DeleteProviderAsync(p.Id)">Delete</button></td></tr>
+                        }
+                        @if (_custom.Count == 0) { <tr><td class="text-muted">None yet.</td></tr> }
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        }
+    }
+}
+
+@code {
+    private sealed class Row { public string? ClientId; public string? NewSecret; public bool Enabled = true; }
+
+    private int _orgId;
+    private Organization? _org;
+    private string _mode = SignupModes.InviteOnly, _domains = "";
+    private bool _google;
+    private List<GroupRow> _groups = new();
+    private Dictionary<string, Row> _rows = new();
+    private List<ConnectCustomProvider> _custom = new();
+    private ConnectCustomProvider? _edit;
+    private bool _editingExisting;
+    private string? _message; private bool _isError;
+
+    private string PublicBase => (Config["Connect:PublicBaseUrl"] ?? Config["Jwt:Issuer"] ?? "https://localhost").TrimEnd('/');
+
+    protected override async Task OnInitializedAsync()
+    {
+        // The org is always the signed-in admin's own: nothing on this page can select another one.
+        var auth = await AuthStateProvider.GetAuthenticationStateAsync();
+        var user = await Db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Email == auth.User.Identity!.Name);
+        if (user?.OrganizationId == null) return;
+        _orgId = user.OrganizationId.Value;
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        _org = await Svc.GetAsync(_orgId);
+        if (_org == null) return;
+        _mode = _org.SignupMode; _domains = (_org.AllowedEmailDomains ?? "").Replace(",", ", "); _google = _org.GoogleLoginEnabled;
+        _groups = await Svc.GroupsAsync(_orgId);
+        var old = _rows;
+        _rows = _groups.ToDictionary(g => g.Group, g => old.TryGetValue(g.Group, out var r) ? r : new Row());
+        foreach (var g in _groups) { var r = _rows[g.Group]; r.ClientId = g.ClientId; r.Enabled = g.Enabled; r.NewSecret = null; }
+        _custom = await Custom.ListAsync(_orgId);
+    }
+
+    private async Task SavePolicyAsync()
+    {
+        var err = await Svc.SavePolicyAsync(_orgId, _mode, _domains, _google);
+        _message = err ?? "Saved."; _isError = err != null;
+        if (err == null) await LoadAsync();
+    }
+
+    private async Task SaveGroupAsync(string group)
+    {
+        var r = _rows[group];
+        var err = await Svc.SaveGroupAsync(_orgId, group, r.ClientId, r.NewSecret, r.Enabled);
+        _message = err ?? $"{ConnectCatalog.GroupName(group)} saved."; _isError = err != null;
+        if (err == null) await LoadAsync();
+    }
+
+    private void NewProvider() { _edit = new ConnectCustomProvider { ScopeParam = "scope", ScopeSeparator = " " }; _editingExisting = false; }
+
+    private void EditProvider(ConnectCustomProvider p)
+    {
+        _edit = new ConnectCustomProvider
+        {
+            Id = p.Id, Name = p.Name, Group = p.Group, AuthorizeUrl = p.AuthorizeUrl, TokenUrl = p.TokenUrl, RevokeUrl = p.RevokeUrl,
+            Scopes = p.Scopes, ScopeParam = p.ScopeParam, ScopeSeparator = p.ScopeSeparator,
+            ExtraAuthorizeParams = p.ExtraAuthorizeParams, TokenBasicAuth = p.TokenBasicAuth,
+        };
+        _editingExisting = true;
+    }
+
+    private async Task SaveProviderAsync()
+    {
+        if (_edit == null) return;
+        var err = await Custom.SaveAsync(_edit, _orgId);
+        if (err != null) { _message = err; _isError = true; return; }
+        _message = $"Provider '{_edit.Id}' saved. Now enter the client ID and secret for group '{_edit.Group}' above.";
+        _isError = false; _edit = null;
+        await LoadAsync();
+    }
+
+    private async Task DeleteProviderAsync(string id)
+    {
+        await Custom.DeleteAsync(id, _orgId);
+        _message = $"Provider '{id}' deleted."; _isError = false;
+        await LoadAsync();
+    }
+}

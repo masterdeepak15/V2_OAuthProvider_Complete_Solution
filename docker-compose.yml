@@ -13,6 +13,9 @@ services:
       Jwt__SigningKey: ${JWT_SIGNING_KEY:?set JWT_SIGNING_KEY in .env}
       SuperAdmin__Email: ${SUPERADMIN_EMAIL:-superadmin@oauthprovider.internal}
       SuperAdmin__Password: ${SUPERADMIN_PASSWORD:?set SUPERADMIN_PASSWORD in .env}
+      # Shared Google app for "Continue with Google" on organizations' apps. Leave empty to keep the feature off.
+      GoogleLogin__ClientId: ${GOOGLE_LOGIN_CLIENT_ID:-}
+      GoogleLogin__ClientSecret: ${GOOGLE_LOGIN_CLIENT_SECRET:-}
       Email__SmtpHost: ${SMTP_HOST:-}
       Email__SmtpPort: ${SMTP_PORT:-587}
       Email__SmtpUseSsl: ${SMTP_USE_SSL:-true}

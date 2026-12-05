@@ -1,6 +1,10 @@
+using System.Security.Claims;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.Filters;
 using Microsoft.AspNetCore.Mvc.RazorPages;
+using OAuthProviderV2.Services.OrgSignIn;
 using Microsoft.EntityFrameworkCore;
 using OAuthProviderV2.Data;
 using OAuthProviderV2.Models;
@@ -18,6 +22,7 @@ public class LoginModel : PageModel
     private readonly IAuditService                   _audit;
     private readonly IEmailService                   _email;
     private readonly IAccountSessionService          _sessions;
+    private readonly FederatedLoginService           _fed;
 
     public LoginModel(
         SignInManager<ApplicationUser> signIn,
@@ -25,7 +30,8 @@ public class LoginModel : PageModel
         ApplicationDbContext db,
         IAuditService audit,
         IEmailService email,
-        IAccountSessionService sessions)
+        IAccountSessionService sessions,
+        FederatedLoginService fed)
     {
         _signIn   = signIn;
         _userMgr  = userMgr;
@@ -33,6 +39,16 @@ public class LoginModel : PageModel
         _audit    = audit;
         _email    = email;
         _sessions = sessions;
+        _fed      = fed;
+    }
+
+    /// True when the app being signed in to belongs to an org that offers "Continue with Google".
+    public bool GoogleOffered { get; set; }
+
+    public override async Task OnPageHandlerExecutionAsync(PageHandlerExecutingContext context, PageHandlerExecutionDelegate next)
+    {
+        GoogleOffered = await _fed.GoogleOfferedAsync(ReturnUrl);
+        await next();
     }
 
     [BindProperty(SupportsGet = true)]
@@ -136,6 +152,80 @@ public class LoginModel : PageModel
         ErrorMessage = "Incorrect password.";
         await LogAsync(user, false, "Wrong password", session);
         ViewMode = "password"; return Page();
+    }
+
+    // ── Continue with Google ─────────────────────────────────────────────────
+    public async Task<IActionResult> OnPostGoogleAsync(string? returnUrl)
+    {
+        // Offered only for an app whose organization is entitled and has switched Google on.
+        if (!await _fed.GoogleOfferedAsync(returnUrl))
+            return Redirect("/Account/Login?ReturnUrl=" + Uri.EscapeDataString(returnUrl ?? "/"));
+        var callback = Url.Page("/Account/Login", "GoogleCallback", new { returnUrl });
+        return new ChallengeResult(FederatedLoginService.Google, _signIn.ConfigureExternalAuthenticationProperties(FederatedLoginService.Google, callback));
+    }
+
+    public async Task<IActionResult> OnGetGoogleCallbackAsync(string? returnUrl, string? remoteError)
+    {
+        ReturnUrl = returnUrl;
+        ViewMode = "email";
+        SavedAccounts = _sessions.GetSessions(HttpContext);
+
+        var info = await _signIn.GetExternalLoginInfoAsync();
+        await HttpContext.SignOutAsync(IdentityConstants.ExternalScheme);      // the external cookie has done its job
+        var client = await _fed.ClientFromReturnUrlAsync(returnUrl);
+        if (remoteError != null || info == null || client == null)
+        {
+            ErrorMessage = "Google sign-in was cancelled or the link expired. Please try again.";
+            return Page();
+        }
+
+        var email = info.Principal.FindFirstValue(ClaimTypes.Email);
+        var verified = string.Equals(info.Principal.FindFirstValue("email_verified"), "true", StringComparison.OrdinalIgnoreCase);
+        var session = _audit.ParseSession(HttpContext);
+        var result = await _fed.SignInAsync(new ExternalIdentity(FederatedLoginService.Google, info.ProviderKey, email, verified,
+            info.Principal.FindFirstValue(ClaimTypes.GivenName), info.Principal.FindFirstValue(ClaimTypes.Surname)), client);
+
+        if (!result.Ok)
+        {
+            ErrorMessage = result.Denied;
+            await LogExternalFailureAsync(email, client.OrganizationId, result.Denied, session);
+            return Page();
+        }
+
+        var user = result.User!;
+        if (await _userMgr.IsLockedOutAsync(user))
+        {
+            ErrorMessage = "Account locked. Try again in 15 minutes.";
+            await LogAsync(user, false, "Locked out", session);
+            return Page();
+        }
+
+        await _signIn.SignInAsync(user, isPersistent: true, authenticationMethod: FederatedLoginService.Google);
+        user.LastLoginAt = DateTime.UtcNow;
+        await _userMgr.UpdateAsync(user);
+        await LogAsync(user, true, result.Created ? "Google sign-up" : null, session);
+
+        var org = user.OrganizationId.HasValue ? await _db.Organizations.FindAsync(user.OrganizationId.Value) : null;
+        _sessions.AddOrUpdateSession(HttpContext, new AccountSession
+        {
+            UserId = user.Id, Email = user.Email!, FullName = user.FullName ?? "",
+            OrgName = org?.Name ?? "", AvatarInitials = Initials(user), IsActive = true,
+        });
+        _sessions.SetActiveSession(HttpContext, user.Id);
+        return Redirect(Url.IsLocalUrl(returnUrl) ? returnUrl! : "/");
+    }
+
+    private async Task LogExternalFailureAsync(string? email, int orgId, string? reason, SessionInfo session)
+    {
+        _db.AuditLogs.Add(new AuditLog
+        {
+            OrganizationId = orgId, UserEmail = email, EventType = "LoginFailed", EventCategory = "auth",
+            Success = false, FailureReason = "Google: " + reason,
+            IpAddress = session.IpAddress, UserAgent = session.UserAgent, Browser = session.Browser,
+            BrowserVersion = session.BrowserVersion, OperatingSystem = session.OperatingSystem, OsVersion = session.OsVersion,
+            DeviceType = session.DeviceType, DeviceBrand = session.DeviceBrand,
+        });
+        await _db.SaveChangesAsync();
     }
 
     public async Task<IActionResult> OnPostSwitchAccountAsync(string switchUserId, string? returnUrl)

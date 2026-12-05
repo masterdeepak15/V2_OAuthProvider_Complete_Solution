@@ -19,6 +19,8 @@ public static class ConnectCustomValidator
     {
         if (!Slug.IsMatch(p.Id ?? "")) return "Id must be 2-40 chars: lowercase letters, digits, dashes.";
         if (ConnectCatalog.BuiltIn.Any(b => b.Id == p.Id)) return "That id is a built-in provider.";
+        // An org's provider must not shadow one the platform offers (the org would otherwise capture that id for its users).
+        if (p.OrganizationId != 0 && ConnectCatalog.All.Any(b => b.Id == p.Id)) return "That id is already used by a platform provider.";
         if (!Slug.IsMatch(p.Group ?? "")) return "Group must be 2-40 chars: lowercase letters, digits, dashes.";
         if (string.IsNullOrWhiteSpace(p.Name) || p.Name.Length > 60) return "Name is required (max 60 chars).";
 
@@ -78,17 +80,29 @@ public static class ConnectCustomValidator
         p.Scopes ?? "", p.ScopeParam, p.ScopeSeparator, ParseExtras(p.ExtraAuthorizeParams, out _), p.TokenBasicAuth);
 }
 
-/// <summary>Super-admin CRUD for custom providers; keeps the live catalog in sync.</summary>
+/// <summary>
+/// CRUD for custom providers; keeps the live catalog in sync. <c>orgId</c> 0 is the super admin's platform list.
+/// Callers must pass the org of the authenticated admin, never a value taken from the request.
+/// </summary>
 public sealed class ConnectCustomProviderService
 {
+    public const int MaxPerOrg = 10;
+
     private readonly ApplicationDbContext _db;
     public ConnectCustomProviderService(ApplicationDbContext db) => _db = db;
 
-    public Task<List<ConnectCustomProvider>> ListAsync() =>
-        _db.ConnectCustomProviders.AsNoTracking().OrderBy(p => p.Id).ToListAsync();
+    public Task<List<ConnectCustomProvider>> ListAsync(int orgId = 0) =>
+        _db.ConnectCustomProviders.AsNoTracking().Where(p => p.OrganizationId == orgId).OrderBy(p => p.Id).ToListAsync();
 
-    public async Task<string?> SaveAsync(ConnectCustomProvider input)
+    public async Task<string?> SaveAsync(ConnectCustomProvider input, int orgId = 0)
     {
+        if (orgId != 0)
+        {
+            var org = await _db.Organizations.AsNoTracking().FirstOrDefaultAsync(o => o.Id == orgId);
+            if (org is not { IsActive: true, IsBlocked: false, BrokerEnabled: true, CustomProvidersEnabled: true })
+                return "Custom providers are not enabled for this organization.";
+        }
+        input.OrganizationId = orgId;
         input.Id = (input.Id ?? "").Trim().ToLowerInvariant();
         input.Group = (input.Group ?? "").Trim().ToLowerInvariant();
         input.Name = (input.Name ?? "").Trim();
@@ -101,8 +115,14 @@ public sealed class ConnectCustomProviderService
         var err = ConnectCustomValidator.Validate(input);
         if (err != null) return err;
 
-        var rec = await _db.ConnectCustomProviders.FindAsync(input.Id);
-        if (rec == null) { rec = new ConnectCustomProvider { Id = input.Id }; _db.ConnectCustomProviders.Add(rec); }
+        var rec = await _db.ConnectCustomProviders.FindAsync(orgId, input.Id);
+        if (rec == null)
+        {
+            if (orgId != 0 && await _db.ConnectCustomProviders.CountAsync(p => p.OrganizationId == orgId) >= MaxPerOrg)
+                return $"At most {MaxPerOrg} custom providers per organization.";
+            rec = new ConnectCustomProvider { OrganizationId = orgId, Id = input.Id };
+            _db.ConnectCustomProviders.Add(rec);
+        }
         rec.Name = input.Name; rec.Group = input.Group; rec.AuthorizeUrl = input.AuthorizeUrl; rec.TokenUrl = input.TokenUrl;
         rec.RevokeUrl = input.RevokeUrl; rec.Scopes = input.Scopes; rec.ScopeParam = input.ScopeParam;
         rec.ScopeSeparator = input.ScopeSeparator; rec.ExtraAuthorizeParams = input.ExtraAuthorizeParams?.Trim();
@@ -112,16 +132,22 @@ public sealed class ConnectCustomProviderService
         return null;
     }
 
-    public async Task DeleteAsync(string id)
+    public async Task DeleteAsync(string id, int orgId = 0)
     {
-        await _db.ConnectCustomProviders.Where(p => p.Id == id).ExecuteDeleteAsync();
+        await _db.ConnectCustomProviders.Where(p => p.OrganizationId == orgId && p.Id == id).ExecuteDeleteAsync();
         await ReloadAsync(_db);
     }
 
     public static async Task ReloadAsync(ApplicationDbContext db)
     {
-        var rows = await db.ConnectCustomProviders.AsNoTracking().ToListAsync();
+        // Only providers of organizations that are still entitled are served; revoking the entitlement hides them at once.
+        var entitled = await db.Organizations.AsNoTracking()
+            .Where(o => o.IsActive && !o.IsBlocked && o.BrokerEnabled && o.CustomProvidersEnabled)
+            .Select(o => o.Id).ToListAsync();
+        var rows = (await db.ConnectCustomProviders.AsNoTracking().ToListAsync())
+            .Where(r => r.OrganizationId == 0 || entitled.Contains(r.OrganizationId));
         // a row that no longer validates (e.g. edited in the DB by hand) is ignored, never served
-        ConnectCatalog.ReplaceCustom(rows.Where(r => ConnectCustomValidator.Validate(r) == null).Select(ConnectCustomValidator.ToProvider));
+        ConnectCatalog.ReplaceCustom(rows.Where(r => ConnectCustomValidator.Validate(r) == null)
+            .Select(r => (r.OrganizationId, ConnectCustomValidator.ToProvider(r))));
     }
 }
