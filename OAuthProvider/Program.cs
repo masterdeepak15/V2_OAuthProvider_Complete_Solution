@@ -66,6 +66,17 @@ if (!string.IsNullOrWhiteSpace(googleLoginId) && !string.IsNullOrWhiteSpace(goog
         o.Scope.Clear();
         o.Scope.Add("openid"); o.Scope.Add("email"); o.Scope.Add("profile");
         o.ClaimActions.MapJsonKey("email_verified", "email_verified");
+        // Cancelling at Google, an expired/replayed callback or a missing state must land on the login page
+        // with a message, not on a 500 page. Only the app's own login callback is ever redirected to.
+        o.Events.OnRemoteFailure = ctx =>
+        {
+            var target = ctx.Properties?.RedirectUri;
+            ctx.Response.Redirect(!string.IsNullOrEmpty(target) && target.StartsWith("/Account/Login", StringComparison.Ordinal)
+                ? target + "&remoteError=1"
+                : "/Account/Login");
+            ctx.HandleResponse();
+            return Task.CompletedTask;
+        };
     });
 }
 

@@ -379,6 +379,26 @@ public class OrgSignInTests : IAsyncLifetime
         Assert.DoesNotContain("Continue with Google", await Page("https://evil.example/authorize?client_id=" + on.ClientId));
     }
 
+    // 16b ─────────────────────────────────────────────────────────────────────
+    [Fact]
+    public async Task A_failed_or_cancelled_google_callback_returns_to_login_instead_of_a_500()
+    {
+        // no state / no correlation cookie: what a stale or replayed callback looks like
+        var res = await _c.GetAsync("/signin-google?code=x&state=bogus");
+        Assert.Equal(HttpStatusCode.Redirect, res.StatusCode);
+        Assert.StartsWith("/Account/Login", res.Headers.Location!.OriginalString);
+
+        // user pressed Cancel at Google
+        var denied = await _c.GetAsync("/signin-google?error=access_denied&state=bogus");
+        Assert.Equal(HttpStatusCode.Redirect, denied.StatusCode);
+        Assert.StartsWith("/Account/Login", denied.Headers.Location!.OriginalString);
+
+        // and the login page's own callback shows a message for it
+        var app = await SeedApp();
+        var page = await (await _c.GetAsync($"/Account/Login?handler=GoogleCallback&returnUrl={Uri.EscapeDataString(ReturnUrl(app))}&remoteError=1")).Content.ReadAsStringAsync();
+        Assert.Contains("cancelled or the link expired", page);
+    }
+
     // 17 ──────────────────────────────────────────────────────────────────────
     [Fact]
     public async Task Starting_google_sign_in_redirects_to_google_with_pkce_and_minimal_scopes()
