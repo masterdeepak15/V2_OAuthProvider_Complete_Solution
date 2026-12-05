@@ -36,6 +36,11 @@ public static class ConnectCatalog
         M("microsoft", "Microsoft (Outlook)", "openid email profile offline_access https://outlook.office.com/IMAP.AccessAsUser.All https://outlook.office.com/SMTP.Send"),
         M("microsoft-calendar", "Microsoft Calendar", "openid email profile offline_access https://graph.microsoft.com/Calendars.ReadWrite"),
         M("microsoft-onedrive", "Microsoft OneDrive", "openid email profile offline_access https://graph.microsoft.com/Files.Read"),
+        // Teams meetings: same Microsoft app/credentials, but work or school accounts only (the "organizations" authority).
+        new("microsoft-teams", "Microsoft Teams", "microsoft", ProviderKind.Relay,
+            "https://login.microsoftonline.com/organizations/oauth2/v2.0/authorize",
+            "https://login.microsoftonline.com/organizations/oauth2/v2.0/token", null,
+            "offline_access User.Read OnlineMeetings.ReadWrite", "scope", " ", MsExtra),
         new("slack", "Slack", "slack", ProviderKind.Relay,
             "https://slack.com/oauth/v2/authorize", "https://slack.com/api/oauth.v2.access", "https://slack.com/api/auth.revoke",
             "channels:read channels:history chat:write users:read search:read", "user_scope", ",", None),
