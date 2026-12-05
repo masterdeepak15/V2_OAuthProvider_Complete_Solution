@@ -120,12 +120,8 @@ public class AuditService : IAuditService
     public SessionInfo ParseSession(HttpContext ctx)
     {
         var ua = ctx.Request.Headers["User-Agent"].ToString();
+        // Already corrected by UseForwardedHeaders; the raw X-Forwarded-For can carry caller-supplied hops.
         var ip = ctx.Connection.RemoteIpAddress?.ToString();
-
-        // Try X-Forwarded-For first (behind proxy/load balancer)
-        var forwarded = ctx.Request.Headers["X-Forwarded-For"].FirstOrDefault();
-        if (!string.IsNullOrEmpty(forwarded))
-            ip = forwarded.Split(',')[0].Trim();
 
         string? browser = null, browserVersion = null, os = null, osVersion = null, deviceType = null, deviceBrand = null;
 
