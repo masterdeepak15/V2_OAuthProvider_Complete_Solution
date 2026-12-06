@@ -16,6 +16,8 @@ services:
       # Shared Google app for "Continue with Google" on organizations' apps. Leave empty to keep the feature off.
       GoogleLogin__ClientId: ${GOOGLE_LOGIN_CLIENT_ID:-}
       GoogleLogin__ClientSecret: ${GOOGLE_LOGIN_CLIENT_SECRET:-}
+      Legal__OperatorName: ${LEGAL_OPERATOR_NAME:-}
+      Legal__ContactEmail: ${LEGAL_CONTACT_EMAIL:-}
       Email__SmtpHost: ${SMTP_HOST:-}
       Email__SmtpPort: ${SMTP_PORT:-587}
       Email__SmtpUseSsl: ${SMTP_USE_SSL:-true}

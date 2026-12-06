@@ -199,6 +199,7 @@ app.UseMiddleware<WafMiddleware>();
 app.UseRouting();
 app.UseCors();
 app.UseAuthentication();
+app.UsePublicHome();   // signed-out visitors to "/" see the public home page
 app.UseAuthorization();
 app.UseAntiforgery();
 app.UseMiddleware<MustChangePasswordMiddleware>();
@@ -211,6 +212,9 @@ app.MapControllers();
 
 // Friend connect broker
 app.MapConnect();
+
+// Public pages: /privacy and /terms (the home page is UsePublicHome)
+app.MapLegal();
 
 // Interactive Blazor
 app.MapRazorComponents<App>()
