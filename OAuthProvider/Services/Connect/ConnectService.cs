@@ -446,6 +446,9 @@ public sealed class ConnectService
         await _db.ConnectHandoffs.Where(h => h.ExpiresAt < now).ExecuteDeleteAsync();
         await _db.ConnectStates.Where(s => s.ExpiresAt < now).ExecuteDeleteAsync();
         await _db.ConnectEvents.Where(e => e.At < now.AddDays(-90)).ExecuteDeleteAsync();
+        // Published retention (privacy policy): audit and firewall logs are kept for 12 months.
+        await _db.AuditLogs.Where(l => l.CreatedAt < now.AddDays(-365)).ExecuteDeleteAsync();
+        await _db.WafEvents.Where(w => w.CreatedAt < now.AddDays(-365)).ExecuteDeleteAsync();
 
         // A deleted organization must not leave encrypted secrets or providers behind.
         await _db.ConnectGroupSettings.Where(s => s.OrganizationId != 0 && !_db.Organizations.Any(o => o.Id == s.OrganizationId)).ExecuteDeleteAsync();

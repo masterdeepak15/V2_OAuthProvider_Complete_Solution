@@ -13,3 +13,5 @@ MSYS_NO_PATHCONV=1 docker run --rm -v "$VOL":/data:ro -v "$OUT":/backup alpine:3
   cp -r /data/keys/. /tmp/snap/keys/
   tar czf /backup/oauth-data-$TS.tgz -C /tmp/snap ." || { rm -f "$OUT/oauth-data-$TS.tgz"; echo "BACKUP FAILED" >&2; exit 1; }
 echo "Backup written: $OUT/oauth-data-$TS.tgz  (keep it together with your .env: CONNECT_DATA_KEY and JWT_SIGNING_KEY)"
+# Published retention (privacy policy): backups are kept for 30 days.
+find "$OUT" -name 'oauth-data-*.tgz' -mtime +30 -delete
