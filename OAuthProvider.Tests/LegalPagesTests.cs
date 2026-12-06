@@ -38,8 +38,8 @@ public class LegalPagesTests
         Assert.Contains("Limited Use", p);
         Assert.Contains("120 seconds", p);     // ConnectHandoff lifetime
         Assert.Contains("90 days", p);         // ConnectPurge of ConnectEvents
-        Assert.Contains("no automatic deletion", p); // audit/WAF logs are not purged by the code
-        Assert.Contains("[OWNER TO CONFIRM", p);
+        Assert.Contains("12 months", p);       // PurgeAsync removes AuditLogs/WafEvents older than 365 days
+        Assert.Contains("Pune", p);
     }
 
     [Fact]
@@ -47,7 +47,7 @@ public class LegalPagesTests
     {
         var t = await Html("/terms");
         Assert.Contains("Acceptable use", t);
-        Assert.Contains("[OWNER TO CONFIRM", t);
+        Assert.Contains("courts at Pune", t);
     }
 
     [Fact]

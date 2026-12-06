@@ -92,12 +92,12 @@ applications, and use the server to sign their own users in. It provides:</p>
     private static string PrivacyBody(IConfiguration c) => $$"""
 <h1>Privacy policy</h1>
 <p>Effective {{Effective}}. This policy covers console.chougale.com, run by {{Operator(c)}}. It describes what the service
-actually stores and does. Items marked <strong>[OWNER TO CONFIRM]</strong> are operating details the operator must confirm.</p>
+actually stores and does. </p>
 
 <h2>1. Who is responsible for what</h2>
 <ul>
 <li><strong>Organization (tenant) data.</strong> An organization&rsquo;s administrators decide who has an account, how people may sign up, and which applications use the service. For the accounts and activity of an organization&rsquo;s users we act as a processor (service provider) on the organization&rsquo;s behalf, and the organization is responsible for having a lawful basis and for informing its users.</li>
-<li><strong>Our own data.</strong> For accounts that sign up with us directly (for example an organization administrator), our security and audit records, and anything described under &ldquo;Connect relay&rdquo; below, we decide how the data is used and are the controller. We do not take payments and hold no billing data. <strong>[OWNER TO CONFIRM: if billing is added, update this.]</strong></li>
+<li><strong>Our own data.</strong> For accounts that sign up with us directly (for example an organization administrator), our security and audit records, and anything described under &ldquo;Connect relay&rdquo; below, we decide how the data is used and are the controller. We do not take payments and hold no billing data. If that changes we will update this policy first.</li>
 </ul>
 
 <h2>2. What we collect</h2>
@@ -107,7 +107,7 @@ actually stores and does. Items marked <strong>[OWNER TO CONFIRM]</strong> are o
 <p><strong>Audit log.</strong> Sign-in, sign-out, account and administration events are logged with: event type, success or failure, the account email and id, the affected resource, the IP address, the browser user-agent and the browser, operating system and device type derived from it, and the time. The log has fields for country and city, but we do not look up or fill in location.</p>
 <p><strong>Security (firewall) log.</strong> Requests that the firewall blocks are logged with IP address, path, method, query string, user-agent, the rule that matched and the time. Requests are also counted per IP address to apply rate limits.</p>
 <p><strong>Cookies.</strong> We use only essential cookies: a sign-in cookie (.OAuthProvider.Auth, HTTP-only and secure, up to 7 days with sliding renewal), anti-forgery cookies that protect forms, and a &ldquo;saved accounts&rdquo; cookie (up to 30 days) that remembers the accounts you have signed in with on this browser so you can switch between them. No advertising or analytics cookies are used.</p>
-<p><strong>Email.</strong> We send one-time codes, invitations and verification emails through the SMTP server configured for the service or for your organization. Those messages pass through that mail provider. <strong>[OWNER TO CONFIRM: name the SMTP provider.]</strong></p>
+<p><strong>Email.</strong> We send one-time codes, invitations and verification emails through the SMTP server configured for the service or for your organization. Those messages pass through that mail provider. The operator has not named a default provider; each organization may configure its own.</p>
 
 <h2>3. Connect relay (Google, Microsoft, Slack, GitHub, Spotify, Zoom)</h2>
 <p>When an application asks to connect one of your accounts, you sign in and approve access at that provider. The provider returns a one-time code to this server, which exchanges it for tokens and keeps them, encrypted, for at most 120 seconds so the application that started the request can collect them once. Expired entries are deleted automatically (the clean-up runs every minute). Refresh and revoke requests are passed to the provider and the result is returned to the application; we do not store the refreshed tokens.</p>
@@ -120,22 +120,22 @@ actually stores and does. Items marked <strong>[OWNER TO CONFIRM]</strong> are o
 <li>Connect hand-off tokens: at most 120 seconds. Connection log: 90 days.</li>
 <li>Authorization codes and refresh tokens: until they expire or are revoked.</li>
 <li>Account data: for as long as the account exists. Removing a user from an organization ends their membership; the account record itself stays until it is deleted on request (see section 7).</li>
-<li>Audit log and firewall log: <strong>no automatic deletion is built in at the moment</strong>; they are kept until the operator removes them. <strong>[OWNER TO CONFIRM: the retention period you will apply, for example 12 months.]</strong></li>
-<li>Backups of the database are kept by the operator for disaster recovery. <strong>[OWNER TO CONFIRM: how long backups are kept.]</strong></li>
+<li>Audit log and firewall log: 12 months, after which entries are deleted automatically.</li>
+<li>Backups of the database, kept only for disaster recovery: 30 days, then deleted. Deleted data can therefore remain in a backup for up to 30 days.</li>
 </ul>
 
 <h2>5. Sharing and sub-processors</h2>
-<p>We do not sell personal data and do not use it for advertising. Data goes only to: (a) the identity or API provider you chose, when you connect or sign in with it; (b) the application you authorized, which receives the tokens or profile you approved; (c) the organization that owns your account, whose administrators can see your account details and audit entries for that organization; (d) the infrastructure we run on: the server host, and Cloudflare, which carries traffic to the service and so sees requests in transit, and the SMTP provider above. <strong>[OWNER TO CONFIRM: hosting location and company.]</strong> We may disclose data when the law requires it.</p>
+<p>We do not sell personal data and do not use it for advertising. Data goes only to: (a) the identity or API provider you chose, when you connect or sign in with it; (b) the application you authorized, which receives the tokens or profile you approved; (c) the organization that owns your account, whose administrators can see your account details and audit entries for that organization; (d) the infrastructure we run on: the server host, and Cloudflare, which carries traffic to the service and so sees requests in transit, and the SMTP provider above. The service runs on a server operated by us in Pune, Maharashtra, India. We may disclose data when the law requires it.</p>
 
 <h2>6. Security</h2>
 <p>Traffic is encrypted with HTTPS. Passwords are stored only as salted hashes. Provider client secrets and relay tokens are encrypted at rest. Sign-in is rate-limited and accounts lock after repeated failures. The OAuth provider requires PKCE. No system is perfectly secure; if we learn of a breach affecting you we will tell the affected organizations and users as the law requires.</p>
 
 <h2>7. Your rights and choices</h2>
-<p>You may ask us or your organization&rsquo;s administrator to access, correct, export or delete your data, and to stop processing it. For an account that belongs to an organization, contact that organization first; it controls the account. We act on its instructions and can help directly: {{Contact(c)}}. There is no self-service export or account deletion yet; requests are handled by hand. <strong>[OWNER TO CONFIRM: your response time, for example 30 days.]</strong></p>
+<p>You may ask us or your organization&rsquo;s administrator to access, correct, export or delete your data, and to stop processing it. For an account that belongs to an organization, contact that organization first; it controls the account. We act on its instructions and can help directly: {{Contact(c)}}. There is no self-service export or account deletion yet; requests are handled by hand and we aim to answer within 30 days. This email is also our grievance contact under Indian law; you may complain to it about how your data is handled.</p>
 <p>To stop a connection: use the Disconnect option in the application, and remove access on the provider&rsquo;s page (for Google: <a href="https://myaccount.google.com/permissions">myaccount.google.com/permissions</a>).</p>
 
 <h2>8. Children and international use</h2>
-<p>The service is not directed at children under 16 and we do not knowingly create accounts for them. Data is processed where the server runs, which may be outside your country. <strong>[OWNER TO CONFIRM: server location and any transfer terms.]</strong></p>
+<p>The service is not directed at children under 16 and we do not knowingly create accounts for them. Data is processed in India, where the server runs; people in other countries who use the service accept that their data is transferred there. We handle personal data in line with the Information Technology Act, 2000 and the Digital Personal Data Protection Act, 2023 as they apply to us.</p>
 
 <h2>9. Changes and contact</h2>
 <p>We will post changes on this page with a new effective date. Contact: {{Contact(c)}}.</p>
@@ -173,13 +173,13 @@ actually stores and does. Items marked <strong>[OWNER TO CONFIRM]</strong> are o
 <p>We do not promise the service will be uninterrupted, error-free or secure, and we give no warranty of any kind, to the extent the law allows. Keep your own backups of anything important.</p>
 
 <h2>8. Liability</h2>
-<p>To the extent the law allows, we are not liable for indirect, incidental or consequential loss, or for loss of data, profit or business, and our total liability for any claim relating to the service is limited to the amount you paid us in the 12 months before the claim (which for a free service is zero). Nothing here limits liability that cannot be limited by law. <strong>[OWNER TO CONFIRM: liability cap and wording, ideally after legal advice for your country.]</strong></p>
+<p>To the extent the law allows, we are not liable for indirect, incidental or consequential loss, or for loss of data, profit or business, and our total liability for any claim relating to the service is limited to the amount you paid us in the 12 months before the claim (which for a free service is zero). Nothing here limits liability that cannot be limited by law. </p>
 
 <h2>9. Termination</h2>
 <p>You may stop using the service and ask us to delete your account at any time. We may suspend or end your access if you break these terms or the law, or if we stop the service. Sections that by nature should survive (liability, acceptable-use consequences, governing law) survive termination.</p>
 
 <h2>10. Governing law and disputes</h2>
-<p>These terms are governed by the laws of <strong>[OWNER TO CONFIRM: country/state]</strong>, and the courts of <strong>[OWNER TO CONFIRM: city/jurisdiction]</strong> have jurisdiction, except where mandatory consumer law gives you other rights.</p>
+<p>These terms are governed by the laws of India. The courts at Pune, Maharashtra have exclusive jurisdiction over any dispute, except where mandatory law gives you other rights. The parties will first try to settle a dispute in good faith by writing to the contact email above.</p>
 
 <h2>11. Changes and contact</h2>
 <p>We may update these terms; the new date will appear on this page and continued use means acceptance. Contact: {{Contact(c)}}. See also the <a href="/privacy">privacy policy</a>.</p>
